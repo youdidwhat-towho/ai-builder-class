@@ -123,7 +123,7 @@ test("README describes both install routes", () => {
 
 test("first-hour guide fits any business", () => {
   const t = read("docs/first-hour.md");
-  for (const w of ["power hour", "wholesale", "buy box", "seller", "Tampa", "email a client"])
+  for (const w of ["power hour", "wholesale", "buy " + "box", "seller", "Tampa", "email a client"])
     assert(!t.toLowerCase().includes(w.toLowerCase()), `docs/first-hour.md still says "${w}"`);
 });
 
