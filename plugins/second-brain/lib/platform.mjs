@@ -18,8 +18,8 @@ export const IS_MAC = process.platform === "darwin";
  * Quote a path for embedding in a hook command string.
  *
  * Hook commands are handed to a shell: cmd.exe on Windows, sh elsewhere.
- * Christopher's students put vaults in folders like "Blueman Investing",
- * so spaces are not hypothetical. Double quotes work in both shells; the
+ * People put vaults in folders like "My Business Notes", so spaces are
+ * not hypothetical. Double quotes work in both shells; the
  * difference is what else needs escaping inside them.
  */
 export function quote(p) {
@@ -172,5 +172,46 @@ export function scheduleExists(label) {
     return out.includes(label);
   } catch {
     return false;
+  }
+}
+
+/**
+ * Will this Mac be awake for the nightly jobs? Read only: never changes a
+ * setting.
+ *
+ * On 2026-12-19 an "always on" desktop Mac turned out to sleep after 30
+ * minutes, with restart after a power failure switched off. launchd runs a
+ * job that came due during sleep only when the Mac next wakes, so the 10 PM
+ * reflection and the 10:20 PM backup ran the next morning, or never, if the
+ * power had blinked and the Mac stayed off. Nothing said so.
+ *
+ * Takes the text of `pmset -g` so it can be tested without a Mac.
+ * Returns {sleepMinutes, autorestart, problems: [..]}. sleepMinutes is null
+ * when the line is missing; autorestart is null on Macs that do not have
+ * the setting (laptops).
+ */
+export function parseSleepSettings(text) {
+  const num = (key) => {
+    const m = text.match(new RegExp(`^\\s*${key}\\s+(\\d+)`, "m"));
+    return m ? Number(m[1]) : null;
+  };
+  const disabled = num("SleepDisabled") === 1;
+  const sleepMinutes = disabled ? 0 : num("sleep");
+  const autorestart = num("autorestart");
+  const problems = [];
+  if (sleepMinutes > 0)
+    problems.push(`goes to sleep after ${sleepMinutes} minutes idle, so the nightly jobs wait until someone wakes it`);
+  if (autorestart === 0)
+    problems.push("stays off after a power cut until someone presses the power button");
+  return { sleepMinutes, autorestart, problems };
+}
+
+/** Run `pmset -g` on a Mac. Returns the text, or null anywhere else or on error. */
+export function readSleepSettings() {
+  if (!IS_MAC) return null;
+  try {
+    return execFileSync("pmset", ["-g"], { encoding: "utf8", stdio: "pipe" });
+  } catch {
+    return null;
   }
 }

@@ -1,11 +1,12 @@
 ---
-type: contact
+type: person
 name:
 role:
 company:
 phone:
 email:
 created:
+last_touched:
 ---
 
 # <name>

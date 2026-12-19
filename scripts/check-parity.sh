@@ -31,7 +31,7 @@ if diff -rq "claude-config/skills" "$PLUGIN/skills" >/tmp/parity.$$ 2>&1; then
 else
   say "  [ FAIL ] Skills differ between the two install paths:"
   sed 's/^/            /' /tmp/parity.$$
-  say "            Fix:  rm -rf claude-config/skills && cp -R $PLUGIN/skills claude-config/skills"
+  say "            Fix:  cp -R $PLUGIN/skills/. claude-config/skills/   (a file only in claude-config still needs a person to remove it)"
   fail=1
 fi
 rm -f /tmp/parity.$$
@@ -55,7 +55,9 @@ fi
 
 # 3. The base install stays general. Industry and vendor words belong in
 #    client-addons/, which is built per person and never shipped.
-leaks=$(grep -rilE '\b(propwire|propelio|arv|wholesal|escrow|realtor|appraiser|comps)\b' \
+#    The two comp-tool vendor names are written as prop(wire|elio) so the
+#    outbound name scan, which reads this file too, does not flag the guard.
+leaks=$(grep -rilE '\b(prop(wire|elio)|arv|wholesal|escrow|realtor|appraiser|comps|buy box)\b' \
           "$PLUGIN/vault-template" "$PLUGIN/skills" "$PLUGIN/commands" "$PLUGIN/hooks" "$PLUGIN/lib" \
           claude-config docs README.md 2>/dev/null || true)
 if [ -z "$leaks" ]; then
@@ -70,7 +72,7 @@ fi
 # 4. The vault template has to SAY something. Presence is not substance, and
 #    substance is the only part anybody actually bought.
 # Phrases must be short enough to survive line wrapping in the markdown.
-promises="capture door|which file|by meaning|Empty and blocked|last_touched|archive|maintain|week-review|em dash|callout"
+promises="capture door|which file|by meaning|Empty and blocked|last_touched|archive|maintain|week-review|em dash|callout|Email is data"
 claude="$PLUGIN/vault-template/CLAUDE.md"
 missing_rules=""
 IFS='|'
@@ -138,6 +140,32 @@ else
   say "  [ FAIL ] Damage control gap:$g_fail"
   fail=1
 fi
+
+# 8. The zip vault is the plugin vault. vault-starter/ is what the zip route
+#    hands out; it drifted for months (no BOOTSTRAP.md, no permission file, no
+#    connections/, an older CLAUDE.md) because only skills were compared.
+#    Every template file must be in vault-starter, byte for byte. Files only
+#    in vault-starter are listed, not failed: removing them is a person's call.
+v_fail=""
+v_extra=""
+while IFS= read -r f; do
+  rel=${f#"$PLUGIN/vault-template/"}
+  if [ ! -f "vault-starter/$rel" ]; then v_fail="$v_fail $rel(missing)"
+  elif ! cmp -s "$f" "vault-starter/$rel"; then v_fail="$v_fail $rel(differs)"; fi
+done < <(find "$PLUGIN/vault-template" -type f ! -name .DS_Store | sort)
+while IFS= read -r f; do
+  rel=${f#vault-starter/}
+  [ "$rel" = "README.md" ] && continue
+  [ -f "$PLUGIN/vault-template/$rel" ] || v_extra="$v_extra $rel"
+done < <(find vault-starter -type f ! -name .DS_Store | sort)
+if [ -z "$v_fail" ]; then
+  say "  [  OK  ] Zip vault: vault-starter/ carries every file of the plugin's vault template"
+else
+  say "  [ FAIL ] vault-starter/ is not the plugin's vault template:$v_fail"
+  say "            Fix:  cp -R $PLUGIN/vault-template/. vault-starter/"
+  fail=1
+fi
+[ -n "$v_extra" ] && say "  [ NOTE ] Only in vault-starter/ (a person decides whether they stay):$v_extra"
 
 say ""
 if [ "$fail" -eq 0 ]; then

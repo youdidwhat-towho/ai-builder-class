@@ -249,8 +249,11 @@ function finish(vault) {
   }
   console.log("  Your second brain is ready.");
   console.log("");
-  console.log("  From now on, open your second brain by double-clicking");
-  console.log("  \"Second Brain\" on your Desktop. You never have to type a path.");
+  console.log("  From now on, open your second brain either way:");
+  console.log("    - Claude desktop app: the Code tab, with your vault folder");
+  console.log(`      (${vault}) picked as the folder to work in.`);
+  console.log("    - Or double-click \"Second Brain\" on your Desktop, which opens");
+  console.log("      it in a terminal window. You never have to type a path.");
   console.log("");
   console.log("  Do that now. It will introduce itself and ask you a few questions.");
   console.log("");

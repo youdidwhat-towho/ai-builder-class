@@ -1,7 +1,8 @@
 # AI Builder Class: starter kit
 
-Everything from the class, in one place. A working second brain, the skills that
-drive it, and the coaching system that teaches you while you use it.
+A working second brain for Claude, in one place: the vault, the skills that
+drive it, the parts that run on their own, and the coaching system that
+teaches you while you use it. It assumes no industry and no software.
 
 Nothing here is a demo. It all runs.
 
@@ -11,15 +12,17 @@ Nothing here is a demo. It all runs.
 
 | Folder | What it is |
 |---|---|
-| `vault-starter/` | Your second brain. A working Obsidian vault, not an empty template. General on purpose: no industry, no vendors. |
-| `claude-config/skills/` | The skills. Onboarding, capture, intake, checkpoint, tldr, end of day, maintain, week review, coaching, updates, and for big decisions the Council and the Algorithm. |
+| `plugins/second-brain/` | The plugin: skills, the parts that run on their own, and the vault it creates for you. Route A below. |
+| `vault-starter/` | The same vault, for the zip route. A working Obsidian vault, not an empty template. General on purpose: no industry, no vendors. |
+| `claude-config/skills/` | The same skills as the plugin, for the zip route. Onboarding, capture, intake, checkpoint, tldr, end of day, maintain, week review, coaching, updates, and for big decisions the Council and the Algorithm. |
 | `claude-config/commands/` | Slash commands. Start with `/pickup`. |
 | `claude-config/settings.example.json` | A working hook, with notes on what hooks are for. |
 | `docs/` | Read `first-hour.md` first. `council-and-algorithm.md` covers the two decision skills. |
 | `client-addons/` | Not shipped. The pattern for building somebody's industry layer at install, plus one worked example. |
-| `UPDATE.md` | How to pull new skills later. No GitHub account needed. |
+| `UPDATE.md` | How to get updates later. No GitHub account needed. |
+| `scripts/` | `build-zip.sh` builds the zip route's files; `check-parity.sh` proves both routes ship the same kit. |
 
-Setup also installs the parts nobody should have to do by hand: a status bar
+The plugin (Route A below) also installs the parts nobody should have to do by hand: a status bar
 that says how full the session is and reminds you to checkpoint at 20% and
 40%, the fullscreen layout, the three nightly jobs, a desktop icon, the
 voice guard, and damage control: a guard that stops a recursive delete, a
@@ -29,60 +32,88 @@ own patterns go in `~/.claude/second-brain-guard.json`. `connect-backup` walks t
 
 ---
 
-## Start here, about ten minutes
+## Install it: two routes
 
-**1. Put the vault somewhere you will find it.**
+| | Route A: the plugin ⭐ | Route B: the zip |
+|---|---|---|
+| Where it runs | Claude desktop app (Code tab) or Claude Code in a terminal | Anywhere skills run, including the desktop app's chat |
+| What you get | Everything above: vault, skills, greeting, nightly jobs, backup, guard, status bar | The vault and the skills only. No greeting, no nightly jobs, no backup, no guard |
+| Updates | One step, see below | Copy the skills again |
 
-Works the same on Mac and Windows. Unzip `second-brain-starter.zip` into your home
-folder.
+Take Route A unless you cannot run Claude Code at all.
 
-🚨 **Windows: right click the zip and choose Extract All.** Double clicking opens a
-preview window that looks like a folder but has not actually extracted anything, and
-files dragged out of a preview sometimes arrive empty. It expands to a folder
-already named `second-brain`, lowercase with the hyphen, so nothing to rename and
-class instructions match your screen exactly.
+### Route A: the plugin
 
-(If you are reading this inside the repo instead of from the zip, the same folder is
-here as `vault-starter/`. Copy it out and rename it `second-brain`.)
+You need a paid Claude plan, the Claude desktop app (or Claude Code), and
+Node.js 18 or newer from nodejs.org (setup tells you if it is missing).
 
-**2. Open it in Obsidian.**
+1. Open the Claude desktop app, go to the **Code** tab, and start a session in
+   your home folder. (Claude Code in a terminal works the same.)
+2. Type these into Claude, one at a time. They are Claude commands, typed into
+   Claude's own prompt box, not into a terminal:
+   ```
+   /plugin marketplace add youdidwhat-towho/ai-builder-class
+   /plugin install second-brain@ai-builder-class
+   ```
+   In the desktop app you can also click **+** next to the prompt box, then
+   **Add plugins**, and pick `second-brain` once the marketplace is added.
+3. Type `/reload-plugins` (or quit and reopen the app), then:
+   ```
+   /second-brain:setup
+   ```
+   It creates your vault at `~/second-brain`, schedules the three nightly
+   jobs, turns on the status bar, and installs search. Read what it prints.
+   Any line marked FAIL or WARN says what to do.
+4. Quit and reopen, then start a new Code tab session with your
+   `second-brain` folder as the folder to work in (or double-click the
+   **Second Brain** icon setup put on your desktop). It introduces itself and
+   interviews you for about fifteen minutes. **Do this part for real.** It is
+   the difference between a chatbot that sounds smart and a second brain that
+   knows your work.
+5. Type `/doctor`. Everything should say OK, apart from the nightly jobs,
+   which say "has not run yet" on install day.
+6. Say "connect my backup" to put the online copy in place (a free GitHub
+   account, about five minutes).
 
-Obsidian → *Open folder as vault* → pick your new `second-brain` folder.
+### Route B: the zip
 
-**3. Install the skills.**
+1. **Get the files.** On this page, click the green **Code** button, then
+   **Download ZIP**. (If someone handed you `second-brain-starter.zip`, that
+   is the same vault, built by `scripts/build-zip.sh`; use it and skip to
+   step 2.)
 
-Two ways, pick the one that matches what you are running:
+   🚨 **Windows: right click the zip and choose Extract All.** Double clicking
+   opens a preview window that looks like a folder but has not actually
+   extracted anything, and files dragged out of a preview sometimes arrive
+   empty.
+2. **Put the vault where you will find it.** Copy the `vault-starter` folder
+   into your home folder and rename it `second-brain`, lowercase with the
+   hyphen. (`second-brain-starter.zip` already unzips to a folder with that
+   name.) Open it in Obsidian with *Open folder as vault* if you use Obsidian.
+3. **Install the skills.** The skills are the folders inside
+   `claude-config/skills/`. Pick the one line that matches what you run:
+   - **Claude desktop app, chat:** each skill is uploaded as its own zip. On a
+     Mac, right click a skill folder and choose **Compress**; on Windows,
+     right click, **Send to**, **Compressed (zipped) folder**. Then in Claude,
+     open your skills list (**Customize**, **Skills**), click **+**, then
+     **Upload a skill**, and pick the zip. One skill per zip.
+   - **Claude Code, or the desktop app's Code tab:** copy every folder inside
+     `claude-config/skills/` into your skills folder, `~/.claude/skills` on a
+     Mac or `%USERPROFILE%\.claude\skills` on Windows. Ask Claude to do the
+     copy for you if you would rather not.
 
-- **Claude desktop app:** Settings, Capabilities, Skills, upload each skill's zip.
-  This needs no terminal at all and works the same on Windows and Mac.
-- **Claude Code, Windows:** open PowerShell and run
-  ```powershell
-  mkdir "$env:USERPROFILE\.claude\skills" -Force
-  Copy-Item -Recurse -Force claude-config\skills\* "$env:USERPROFILE\.claude\skills\"
-  ```
-- **Claude Code, Mac:** open Terminal and run
-  ```bash
-  mkdir -p ~/.claude/skills
-  cp -R claude-config/skills/* ~/.claude/skills/
-  ```
+   Restart the app. Ask Claude *"what skills do you have?"* and check they are
+   listed.
+4. **Give Claude the vault folder** and say:
 
-  Then restart Claude Code. Type `/` and you should see them.
+   > let's set up my second brain
 
-  Only take this path if you are already comfortable in a terminal. The desktop
-  upload above does the same job with no typing.
-
-**4. Give Claude access to the vault folder** and say this:
-
-> let's set up my second brain
-
-It will interview you for about fifteen minutes and write the answers into your
-vault. **Do this part for real.** It is the difference between a chatbot that
-sounds smart and a second brain that knows your business.
-
-**5. Then put one real thing in.**
-
-A deal, a call you had this week, a list you are sitting on. Messy is fine, messy is
-better. Then ask it what to do about it.
+   It interviews you for about fifteen minutes and writes the answers into
+   your vault. Then, at the start of every session, say *"read CLAUDE.md in my
+   vault and follow it"*, since nothing loads it for you on this route.
+5. **Then put one real thing in.** A call you had this week, a list you are
+   sitting on, a project that is stuck. Messy is fine, messy is better. Then
+   ask it what to do about it.
 
 ---
 
@@ -163,26 +194,31 @@ New skills get added and existing ones get fixed. Say this to Claude:
 
 > **update my class skills**
 
-It downloads the latest from the public repo, installs it, and tells you what is
-new. Your vault is never touched. Restart Claude Code afterward.
+It checks how you installed the kit and does the matching update. On the
+plugin route that is Claude Code's own plugin update (the same as `/plugin`,
+**Installed**, `second-brain`, **Update now**), which updates the skills and
+everything that runs on its own together. On the zip route it copies the new
+skills in. Your vault is never touched. Restart afterward.
 
-If you would rather do it by hand, `UPDATE.md` has a click-only version that needs
-no commands at all.
+`UPDATE.md` has the same thing step by step, including a click-only version
+for the zip route.
 
 🚨 **Nobody should ever paste a command they were handed in order to install or fix
 Claude.** Fake "install Claude" ads and pages are common right now, and telling you
 to paste a command is how most of them work. If a page or a message tells you to
-paste something into PowerShell or Terminal, stop and ask in the group first. Real
-updates never need that.
+paste something into PowerShell or Terminal, stop and ask whoever set this up
+for you first. Real updates never need that.
 
 ---
 
 ## When something does not work
 
-1. Did you restart after installing skills? Most of the time it is this.
-2. Ask Claude: *"what skills do you have?"* If yours are not listed, they did not
+1. Did you restart after installing? Most of the time it is this.
+2. On the plugin route, type `/doctor`. It checks every part and says what to
+   do about anything that is not working.
+3. Ask Claude: *"what skills do you have?"* If yours are not listed, they did not
    install. That is a different problem from a skill that is installed but not firing.
-3. Still stuck, bring it to the group.
+4. Still stuck, send the `/doctor` screen to whoever set this up for you.
 
 ---
 

@@ -1,6 +1,9 @@
 # operations
 
-How you do things. Your checklists and processes.
+Processes you run more than once.
 
-Start one the second time you do something, not the first. If you had to think
-about the order of steps twice, write it down.
+When you describe how you do something repeatable, ask your second brain to
+write it down here. Next time, ask it to run the process instead of explaining
+it again.
+
+Delete this file once there is something real in the folder.

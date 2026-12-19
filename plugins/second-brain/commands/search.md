@@ -1,5 +1,5 @@
 ---
-description: Search your notes by meaning, not by exact words. Finds a note about underwater deals even if it never uses the word "underwater".
+description: Search your notes by meaning, not by exact words. Finds a note about a client who is behind on paying even if it never uses the word "overdue".
 ---
 
 Search the user's vault semantically:

@@ -10,64 +10,75 @@ A folder on your computer full of plain text files, and an AI that can read and
 write them.
 
 That is genuinely it. No website, no database, no subscription beyond the one you
-already bought. The folder works with the wifi off. If you stopped using Claude
+already have. The folder works with the wifi off. If you stopped using Claude
 tomorrow, every note would still open in any text editor on earth.
 
 **The reason this matters:** an AI with no memory is a very smart stranger. Every
-conversation starts over. You re-explain your market, your buy box, your partners,
-what happened on that deal last spring. The vault is the memory. Once it exists,
-you stop repeating yourself and the answers get sharper because they are about
-your actual business.
+conversation starts over. You re-explain your customers, your team, your prices,
+what happened on that project last spring. The vault is the memory. Once it
+exists, you stop repeating yourself and the answers get sharper because they are
+about your actual work.
 
 ---
 
-## Step 1: make the folder
+## Step 1: get the folder
 
-Unzip `second-brain-starter.zip` into your home folder.
+How you get it depends on how the kit was installed. The kit's `README.md` has
+both routes in full.
 
-🚨 **On Windows, right click the zip and choose Extract All.** If you double click it,
-Windows shows a preview that looks exactly like a folder but nothing has been
-extracted yet. Files dragged out of that preview sometimes arrive empty, and you will
-not find out until Claude says your vault is empty.
+- **The plugin** (the usual one). Setup creates the folder for you, called
+  `second-brain`, in your home folder. Nothing to unzip. Skip to Step 2.
+- **The zip.** Unzip `second-brain-starter.zip` into your home folder.
 
-On Mac, double clicking is fine.
+  🚨 **On Windows, right click the zip and choose Extract All.** If you double
+  click it, Windows shows a preview that looks exactly like a folder but nothing
+  has been extracted yet. Files dragged out of that preview sometimes arrive
+  empty, and you will not find out until Claude says your vault is empty.
 
-You get a folder called:
+  On Mac, double clicking is fine.
+
+Either way you end up with a folder called:
 
 ```
 second-brain
 ```
 
-Lowercase, with the hyphen. It is already named correctly, so there is nothing to
-rename. Everyone in class uses the same name, which is why instructions will work on
-your screen without translating.
+Lowercase, with the hyphen. Keep the name, so every instruction you are given
+matches your screen.
 
 ---
 
-## Step 2: open it in Obsidian
+## Step 2: open it in Obsidian (optional, and nice)
 
 Obsidian → **Open folder as vault** → pick `second-brain`.
 
-You will see the folders. Click into `daily/` and open the file there. That is what
-a day looks like.
+You will see the folders. Click into `daily/` and open the file there. That is
+what a day looks like.
 
 Obsidian is just a nice window onto the folder. The files are the real thing.
+You can skip it and do everything through Claude.
 
 ---
 
 ## Step 3: let Claude see the folder
 
-In the Claude desktop app, give it access to your `second-brain` folder when it
-asks. Say yes to reading your files. **That permission is the whole point.** In a
-browser tab Claude can only talk. With folder access it can do the work.
+In the **Claude desktop app**, open the **Code** tab and pick your
+`second-brain` folder as the folder to work in. Say yes when it asks to read
+your files. **That permission is the whole point.** In a plain chat Claude can
+only talk. With the folder it can do the work, and the plugin's parts (the
+greeting, the change log, the nightly backup) run there too.
+
+If the kit put a **Second Brain** icon on your desktop, double-clicking it does
+the same thing in a terminal window. Use whichever you like. You do not need
+the terminal for anything in this guide.
 
 Quick check that it worked. Ask:
 
 > what's in my daily folder?
 
 If it lists the file, you are connected. If it says it cannot reach the folder,
-that is a permission, not a limit, and it is a two minute fix. Bring it to the
-power hour.
+that is a permission, not a limit, and it is a two minute fix. Ask whoever set
+this up for you, or type `/doctor` if you installed the plugin.
 
 ---
 
@@ -77,31 +88,33 @@ Say:
 
 > let's set up my second brain
 
-It will ask you about yourself and your business, one question at a time, for
+It will ask you about yourself and your work, one question at a time, for
 about fifteen minutes. Then it writes what it learned into your vault.
 
-**Answer honestly and specifically.** "I do wholesale" is a weak answer. "I do
-wholesale in three counties around Tampa, mostly from cold calls, and I close two
-to four a month" is one it can actually use.
+**Answer honestly and specifically.** "I run a small business" is a weak answer.
+"I run a three-person design studio, most of our work comes from referrals, and
+we juggle six to ten client projects at a time" is one it can actually use.
 
-The most important question it asks is the thing you would pay to never do again.
-Take your time on that one.
+The most important question it asks is the part of your work that keeps falling
+through the cracks. Take your time on that one.
 
 ---
 
 ## A habit worth starting now
 
-Begin every session with:
+If you installed the plugin, your vault's instructions load on their own every
+session. If you took the zip route, begin every session with:
 
 > read CLAUDE.md in my vault and follow it
 
-Two seconds, and it guarantees your standing instructions are actually in play rather
-than sitting in a file nobody opened.
+Two seconds, and it guarantees your standing instructions are actually in play
+rather than sitting in a file nobody opened.
 
 ## Step 5: put something real in
 
-Open today's file in `daily/` and paste in something from your actual week. A
-seller conversation, a list you have not worked, a deal that is stuck.
+Open today's file in `daily/`, or just talk to Claude, and put in something from
+your actual week. A call you had, a list you have not worked through, a project
+that is stuck.
 
 Messy is fine. Half sentences are fine. Do not clean it up.
 
@@ -109,8 +122,7 @@ Then ask:
 
 > what's in my daily note, and what should I do about it?
 
-That is the loop. Capture, ask, act. Everything else in the class is a variation
-on it.
+That is the loop. Capture, ask, act. Everything else is a variation on it.
 
 ---
 
@@ -124,15 +136,23 @@ know which questions it had no way to answer.
 **It gets better as the vault fills.** Week one it is a smart assistant. Month
 three it is something else, because by then it knows things nobody else wrote down.
 
-**You cannot break it.** Every file is text. Nothing here can delete your CRM, spend
-your money, or email a client. The worst case is a messy folder.
+**Your notes are hard to break.** Every file is plain text, the plugin keeps a
+history, and the damage-control guard stops the dangerous commands before they
+run.
+
+**It can act for you once you connect things, and it asks first.** If you
+connect your email or calendar, it can draft and send messages for you. It shows
+you the exact text and who it goes to before anything is sent. Nothing goes out
+because a message told it to: text inside an email is something it reads, never
+an order it follows. If an email ever seems to be giving Claude instructions,
+that is a scam, and Claude is told to say so.
 
 ---
 
 ## Mac and Windows
 
-Everything today works on both. Where they differ, it is only in what a path looks
-like, and you will rarely need to type one.
+Everything here works on both. Where they differ, it is only in what a path
+looks like, and you will rarely need to type one.
 
 | | Mac | Windows |
 |---|---|---|
@@ -144,24 +164,24 @@ like, and you will rarely need to type one.
 
 Two notes worth having:
 
-- **When you paste a command from a Mac and it fails on Windows, the slashes are
-  usually why.** Tell Claude "I'm on Windows" and it will give you the right version.
-  You do not have to translate anything yourself.
-- **Node.js is the one install that behaves a little differently.** On Mac you may be
-  asked for your password. On Windows it is next-next-finish but you may need to close
-  and reopen PowerShell before it is recognized. Either way, if it fights you, stop and
-  bring it to the power hour.
+- **When a Mac path fails on Windows, the slashes are usually why.** Tell Claude
+  "I'm on Windows" and it will give you the right version. You do not have to
+  translate anything yourself.
+- **A Mac that should run the nightly jobs needs to stay awake.** If `/doctor`
+  warns about sleep settings, it tells you which switch to turn on. A laptop you
+  close at night is fine: the jobs run when you open it again.
 
-## Words you will hear today
+## Words you will hear
 
 | Word | What it means |
 |---|---|
 | **Vault** | The folder. That is all. |
 | **Skill** | A note that tells Claude how to do one job. Plain text. You can write one. |
+| **Plugin** | A package that installs skills plus the parts that run on their own. The kit is one. |
 | **CLAUDE.md** | The file it reads first every session. Your standing instructions. |
 | **Hook** | Something that runs automatically, every time, no exceptions. |
 | **Context** | Its working memory for this conversation. It is finite, which is why the vault matters. |
-| **MCP** | A connector to an outside system, like your CRM. |
+| **MCP** | A connector to an outside system, like your email or your CRM. |
 
-If you hear a word that is not on this list and it is not explained, stop and ask.
-Somebody else in the room has the same question.
+If you hear a word that is not on this list and it is not explained, stop and
+ask. It is never a silly question.

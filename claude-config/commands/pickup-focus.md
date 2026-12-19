@@ -8,7 +8,7 @@ to focus on in one line and stop.
 Search the last two weeks of `daily/` for that topic, case-insensitive and
 partial matches included. Look at `## Handoff` sections first if any exist,
 then checkpoints, then the rest of the note. Also check the matching note in
-`deals/`, `contacts/`, or `properties/` if there is one.
+`projects/` or `people/` (or a folder you added) if there is one.
 
 Then tell me, about that thread only:
 

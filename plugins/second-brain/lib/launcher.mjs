@@ -1,9 +1,14 @@
-// The desktop icon.
+// The desktop icon, for people who open their second brain from a terminal.
 //
-// Terminal-first is not negotiable: the Claude desktop app cannot run hooks,
-// so a second brain that greets you, logs changes, and runs on a schedule is
-// impossible there. But "open a terminal and cd to your vault" is where a
-// non-technical person stops.
+// The hooks (greeting, change log, guard, voice guard) run anywhere Claude
+// Code runs: the terminal, and the Code tab of the Claude desktop app, which
+// reads the same settings and plugins. Checked against the Claude Code docs
+// on 2026-12-19, after a client ran the whole kit from the desktop app. So
+// the desktop app's Code tab is a first-class way in, and setup says so. The
+// desktop app's plain Chat tab is not: it runs no hooks and no plugins.
+//
+// For anyone who prefers the terminal, "open a terminal and cd to your vault"
+// is still where a non-technical person stops.
 //
 // So they never do that. They double-click one icon and land inside their
 // second brain with Claude already running. No prompt, no path, no cd.
