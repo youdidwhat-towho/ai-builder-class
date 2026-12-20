@@ -40,15 +40,13 @@ Name. What they actually do day to day, in their words. How long they have been 
 it. Where they operate, by city, state, or market.
 
 ### 2. The work
-What kind of work they do, and who they do it for. Use their own words for it from
-then on: jobs, clients, orders, patients, students, whatever they say. Which part
-pays the bills right now versus which part they talk about. Solo, or a team, and who
-does what. Only if they say real estate, ask which kinds of deals they do.
+What kind of work they do, and for whom. Use their words for it from then on. Which
+part pays the bills right now versus which part they talk about. Solo or a team, and
+who does what. Only if they say real estate, ask what kinds of deals.
 
 ### 3. How work comes in
-Where new work comes from today, in order of how much. Referrals, repeat customers,
-ads, walk-ins, a partner, a website. What a typical month looks like in volume, not
-dollars, unless they offer dollars.
+Where new work comes from today, biggest source first. Referrals, repeat customers,
+ads, a partner. A typical month in volume, not dollars, unless they offer dollars.
 
 ### 4. The tools they already run
 The actual product names. Spreadsheets count. **Ask what they
