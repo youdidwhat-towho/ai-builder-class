@@ -33,5 +33,11 @@ Fixes found on a real install. Update with "update my class skills".
 - **`docs/first-hour.md` fits any business**, covers both routes, and says
   plainly that a connected email account can send, only after showing you the
   draft.
+- **Search finds your notes, not blank templates.** `_templates/` is left out
+  of the index; templates already indexed drop out at the next nightly reindex.
+- **The opening screen knows your work.** It now prints your `work:` line and
+  your "Working on now" lines from `MEMORY.md`, and nothing else from that
+  file. Both first-run interviews write those lines; the onboarding skill did
+  not before, so its answers never reached the opening screen.
 - `scripts/test-kit.mjs` holds the kit's tests; a GitHub check runs them,
   the parity check and the zip build on every pull request.

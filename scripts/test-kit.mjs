@@ -8,6 +8,7 @@
 // what is inside them.
 
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -131,6 +132,96 @@ test("doctor checks sleep settings and the email rule", () => {
   const t = read("plugins/second-brain/lib/doctor.mjs");
   assert(/checkSleep\(\);/.test(t), "checkSleep is not called");
   assert(/email is data/i.test(t), "substance check does not look for the email rule");
+});
+
+/**
+ * A throwaway home folder with a vault in it, so a test can run the real
+ * scripts the way Claude Code does without touching anyone's own vault.
+ */
+function withHome(fn) {
+  // realpath: the Mac temp folder is a symlink, and search.mjs compares paths.
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "kit-test-")));
+  const vault = path.join(home, "second-brain");
+  const put = (rel, text) => {
+    const f = path.join(home, rel);
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f, text);
+  };
+  const run = (script, ...args) => {
+    const r = spawnSync(process.execPath, [script, ...args], {
+      encoding: "utf8",
+      env: { ...process.env, HOME: home, USERPROFILE: home },
+    });
+    assert(r.status === 0, `${path.basename(script)} exited ${r.status}: ${r.stdout}${r.stderr}`);
+    return r.stdout;
+  };
+  try {
+    fs.mkdirSync(vault);
+    fn({ home, vault, put, run });
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}
+
+test("search leaves blank templates out of the index, and drops ones indexed before", () => {
+  withHome(({ home, vault, put, run }) => {
+    // The real search.mjs, with a stand-in for the 90MB embedding model.
+    fs.cpSync(path.join(PLUGIN, "lib"), path.join(home, "kit", "lib"), { recursive: true });
+    const stub = "kit/node_modules/@huggingface/transformers";
+    put(`${stub}/package.json`, '{"name":"@huggingface/transformers","type":"module","main":"index.js"}');
+    put(`${stub}/index.js`, "export const pipeline = async () => async () => ({ data: [1, 0] });");
+    fs.cpSync(path.join(PLUGIN, "vault-template"), vault, { recursive: true });
+    put("second-brain/projects/van.md", "# Van repair\nWaiting on a part for the van.\n");
+    const tpl = path.join("_templates", "project.md");
+    const mtime = fs.statSync(path.join(vault, tpl)).mtimeMs;
+    put("second-brain/.search-index.json", JSON.stringify({ entries: [{ file: tpl, mtime, text: "old", vec: [1, 0] }] }));
+    run(path.join(home, "kit", "lib", "search.mjs"), "--reindex");
+    const files = JSON.parse(fs.readFileSync(path.join(vault, ".search-index.json"), "utf8")).entries.map((e) => e.file);
+    assert(files.includes(path.join("projects", "van.md")), `the real note is not indexed: ${files.join(", ")}`);
+    const blanks = files.filter((f) => f.startsWith("_templates"));
+    assert(!blanks.length, `blank templates are in the index: ${blanks.join(", ")}`);
+  });
+});
+
+const GREETING = path.join(PLUGIN, "hooks", "session-start.mjs");
+
+test("opening screen gives name, work and what they are working on, and nothing else from MEMORY.md", () => {
+  withHome(({ put, run }) => {
+    put(
+      "second-brain/MEMORY.md",
+      "# MEMORY\n\n- name: Sam\n- work: I run a bike repair shop\n- timezone: Pacific\n\n" +
+        "## What keeps falling through\nCalling suppliers back\n\n" +
+        "## Working on now\n<!-- a hidden note -->\n- The spring tune-up list\n- \nHiring a second mechanic\n\n" +
+        "## Waiting on me\n- work: a private decision\n"
+    );
+    const out = run(GREETING);
+    for (const want of ["Sam", "I run a bike repair shop", "The spring tune-up list", "Hiring a second mechanic"])
+      assert(out.includes(want), `missing "${want}"`);
+    for (const no of ["Pacific", "Calling suppliers back", "a hidden note", "a private decision"])
+      assert(!out.includes(no), `printed "${no}", which it should not`);
+  });
+});
+
+test("opening screen prints no work lines when those answers are blank or still placeholders", () => {
+  withHome(({ vault, put, run }) => {
+    fs.cpSync(path.join(PLUGIN, "vault-template"), vault, { recursive: true });
+    assert(!/YOUR WORK|WORKING ON NOW/.test(run(GREETING)), "the shipped MEMORY.md produced a work line");
+    put(
+      "second-brain/MEMORY.md",
+      "# MEMORY\n\n- name: Sam\n- work:\n- timezone: Pacific\n\n## Working on now\n<their answer to 4>\n\n## Waiting on me\n- work: a private decision\n"
+    );
+    const out = run(GREETING);
+    assert(!/YOUR WORK|WORKING ON NOW|Pacific|their answer|private/.test(out), `blank answers printed:\n${out}`);
+  });
+});
+
+test("both first-run interviews write the lines the opening screen reads", () => {
+  for (const f of [
+    "plugins/second-brain/vault-template/BOOTSTRAP.md",
+    "plugins/second-brain/skills/second-brain-onboarding/SKILL.md",
+  ])
+    for (const line of ["- name:", "- work:", "## Working on now"])
+      assert(read(f).includes(line), `${f} never writes "${line}"`);
 });
 
 console.log(`\n  ${passed} passed, ${failed} failed\n`);
