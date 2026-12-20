@@ -39,15 +39,16 @@ an answer is thin, but do not interrogate.
 Name. What they actually do day to day, in their words. How long they have been at
 it. Where they operate, by city, state, or market.
 
-### 2. The business
-What kinds of deals they do. Wholesale, flip, novation, listings, rentals, lending,
-whatever they name. Which one actually pays the bills right now versus which one
-they talk about. Solo, or is there a team, and who does what.
+### 2. The work
+What kind of work they do, and who they do it for. Use their own words for it from
+then on: jobs, clients, orders, patients, students, whatever they say. Which part
+pays the bills right now versus which part they talk about. Solo, or a team, and who
+does what. Only if they say real estate, ask which kinds of deals they do.
 
-### 3. How money comes in
-Where deals come from today, in order of how many. Cold calls, direct mail, PPC,
-agents, referrals, a JV partner, a list source. What a typical month looks like in
-volume, not dollars, unless they offer dollars.
+### 3. How work comes in
+Where new work comes from today, in order of how much. Referrals, repeat customers,
+ads, walk-ins, a partner, a website. What a typical month looks like in volume, not
+dollars, unless they offer dollars.
 
 ### 4. The tools they already run
 The actual product names. Spreadsheets count. **Ask what they

@@ -39,5 +39,9 @@ Fixes found on a real install. Update with "update my class skills".
   your "Working on now" lines from `MEMORY.md`, and nothing else from that
   file. Both first-run interviews write those lines; the onboarding skill did
   not before, so its answers never reached the opening screen.
+- **The first interview fits any trade.** It asks what kind of work you do and
+  how work reaches you, in your own words, and asks about real estate only if
+  you say that is your work. `check-parity.sh` now catches trade words it was
+  missing.
 - `scripts/test-kit.mjs` holds the kit's tests; a GitHub check runs them,
   the parity check and the zip build on every pull request.

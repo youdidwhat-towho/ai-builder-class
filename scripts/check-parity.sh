@@ -57,9 +57,11 @@ fi
 #    client-addons/, which is built per person and never shipped.
 #    The two comp-tool vendor names are written as prop(wire|elio) so the
 #    outbound name scan, which reads this file too, does not flag the guard.
-leaks=$(grep -rilE '\b(prop(wire|elio)|arv|wholesal|escrow|realtor|appraiser|comps)\b' \
+#    Match whole words with their endings: "wholesal" between word breaks
+#    matched nothing, so "Wholesale, flip, novation" shipped in the interview.
+leaks=$(grep -rilE '\b(prop(wire|elio)|arv|wholesal[a-z]*|flip(s|ped|per|pers|ping)?|novations?|escrows?|realtors?|appraisers?|comps)\b' \
           "$PLUGIN/vault-template" "$PLUGIN/skills" "$PLUGIN/commands" "$PLUGIN/hooks" "$PLUGIN/lib" \
-          claude-config docs README.md 2>/dev/null || true)
+          claude-config vault-starter docs README.md UPDATE.md 2>/dev/null || true)
 if [ -z "$leaks" ]; then
   say "  [  OK  ] Base install: no industry or vendor language"
 else
