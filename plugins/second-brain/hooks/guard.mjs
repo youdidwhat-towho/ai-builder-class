@@ -11,16 +11,24 @@
 //   PreToolUse   Bash: dangerous command patterns, protected paths named in
 //                      the command, changes to read-only paths, deletion of
 //                      no-delete paths.
+//                PowerShell: the same, in PowerShell's own words. On Windows
+//                      it is the first shell, and without Git Bash the only one.
 //                Edit, Write, MultiEdit, NotebookEdit: the file must not be
 //                      zero-access or read-only.
 //                Read, Grep, Glob: the file or folder must not be zero-access.
 //                      Read-only means exactly that, so those stay readable.
-//   PostToolUse  Bash, Read: scan the output for something that looks like a
-//                      credential and say so. Observes only, never blocks.
+//   PostToolUse  Bash, PowerShell, Read: scan the output for something that
+//                      looks like a credential and say so. Observes only,
+//                      never blocks.
 //
 // Three verdicts. Allow is exit 0 with nothing printed. Ask prints the
 // hookSpecificOutput JSON Claude Code reads for a confirmation prompt. Block
 // is exit 2 with the reason on stderr, which Claude sees and can act on.
+//
+// For PowerShell, hooks.json starts this script with "args", without a shell
+// in between. The other way, a PC without Git Bash starts a whole PowerShell
+// for it on every command, and there Claude Code takes a guard that crashed
+// for a refusal, and before 2.1.309 took a refusal for a crash.
 //
 // Patterns live in guard-patterns.json beside this file. A person can add
 // their own in ~/.claude/second-brain-guard.json with the same keys; those
@@ -39,6 +47,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
+import { asText, before, insideOf, leftOut, option, plain, readCommands, rehearses, variables, writesNothing } from "../lib/powershell.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const BASE = path.join(HERE, "guard-patterns.json");
@@ -144,13 +153,14 @@ export function commandNames(command, patterns) {
 
 /* ---------- verdicts ---------- */
 
-export function checkBash(rawCommand, cfg) {
-  const command = String(rawCommand).replace(/\\/g, "/"); // Windows paths, so ".git/" still matches C:\x\.git
+/** The dangerous command patterns. One that names a shell counts only there. */
+function matchPatterns(command, shell, cfg) {
   // A block anywhere beats an ask anywhere. "rm -rf /" matches the ask-tier
   // "rm -rf <anything>" first in the list; it must still be a block.
   let ask = null;
   for (const item of cfg.bashToolPatterns) {
     try {
+      if (item.shell && String(item.shell).toLowerCase() !== shell.toLowerCase()) continue;
       if (new RegExp(item.pattern, "i").test(command)) {
         const reason = item.reason || "matched a blocked pattern";
         if (!item.ask) return { verdict: "block", reason };
@@ -160,6 +170,13 @@ export function checkBash(rawCommand, cfg) {
       /* skip a bad pattern */
     }
   }
+  return ask;
+}
+
+export function checkBash(rawCommand, cfg) {
+  const command = String(rawCommand).replace(/\\/g, "/"); // Windows paths, so ".git/" still matches C:\x\.git
+  const found = matchPatterns(command, "Bash", cfg);
+  if (found?.verdict === "block") return found;
 
   let hit = commandNames(command, cfg.zeroAccessPaths);
   if (hit) return { verdict: "block", reason: `Access to protected path blocked: ${hit}` };
@@ -178,6 +195,227 @@ export function checkBash(rawCommand, cfg) {
     if (hit) return { verdict: "block", reason: `Deletion of protected path blocked: ${hit}` };
   }
 
+  return found || { verdict: "allow" };
+}
+
+/* ---------- PowerShell ---------- */
+
+const ERASES_A_DRIVE = new Set(
+  "format-volume clear-disk remove-partition initialize-disk reset-physicaldisk remove-virtualdisk remove-storagepool diskpart".split(" ")
+);
+const WRITES = new Set(
+  (
+    "set-content add-content clear-content out-file tee-object new-item set-item clear-item set-itemproperty move-item " +
+    "rename-item remove-item set-acl icacls cacls takeown attrib chmod chown export-csv export-clixml"
+  ).split(" ")
+);
+// These act on the files that come in through the pipe. The other writers take text from it.
+const TAKES_FILES = new Set("remove-item move-item rename-item clear-item set-itemproperty set-acl".split(" "));
+const DOTNET_WRITE = /\[(?:System\.)?IO\.(?:File|FileInfo|FileStream|StreamWriter)\]::(?:WriteAll|AppendAll|AppendText|Create|Open|Move|Copy|Replace|Set|Delete|new)/i;
+// The second thing in the brackets is nothing: WriteAllText("a.md", ""), and not WriteAllText("a.md", $text.Replace("x", ""))
+const DOTNET_EMPTY = /::WriteAll(?:Text|Lines|Bytes)\(\s*(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)|[^,"'()\n]+)\s*,\s*(?:""|''|\$null|\[string\]::Empty|@\(\))\s*[,)]/i;
+// [IO.File]::Delete(...), $file.Delete(), (Get-Item x).Delete()
+const DOTNET_DELETE = /(?:\$(\w+)|(\])|[)\w])(?:::|\.)Delete(?:File|Folder|Directory)?\(([^;\n]{0,400})/gi;
+
+// What "~/.zshrc" and "/etc/" are on a Mac: the file PowerShell runs when it
+// opens, and the folder that says where web addresses go.
+const POWERSHELL_READ_ONLY = ["$PROFILE", "$PROFILE.*", "*_profile.ps1", "*PowerShell/profile.ps1", "C:/Windows/System32/drivers/etc/"];
+
+const LOOKS_UP = /^(?:get-childitem\b|(?:get-item|resolve-path)\b.*[*?])/m;
+const NAMES = /^(?:|get-item|resolve-path|join-path|split-path|write-output|get-date|get-location)$/; // "" is a value: 'a.txt'
+const PICKS = /^(?:where|select|sort)-object$/;
+
+const MANY = "a list of files handed to a delete removes many files silently. Name the files instead, or add -WhatIf to only show them";
+const EMPTIES = "this empties a file. For a new, empty file use New-Item";
+
+/** The text in the brackets that close at `end`: "gci *.md" of "(gci *.md).Delete()". */
+function bracketed(line, end) {
+  let depth = 0;
+  for (let i = end; i >= 0; i--) {
+    if (line[i] === ")") depth++;
+    else if (line[i] === "(" && --depth === 0) return line.slice(i + 1, end);
+  }
+  return line.slice(0, end);
+}
+
+/** A whole drive, a whole home, or Windows itself. A leading slash is the root, as in Bash. */
+function isRoot(target) {
+  if (!target) return false;
+  let p = target.toLowerCase().replace(/\/(?:\*(?:\.\*)?|\.)$/, "/");
+  while (p.endsWith("/")) p = p.slice(0, -1);
+  return (
+    /^(?:|~|[a-z]:|\/[^/].*|\/\/[^/]+(?:\/[^/]+)?)$/.test(p) ||
+    /^[a-z]:\/(?:users(?:\/[^/]+)?|windows|programdata|program files(?: \(x86\))?)$/.test(p) ||
+    p === home().toLowerCase()
+  );
+}
+
+/**
+ * The same walls as checkBash, around the commands PowerShell would run. A
+ * delete or a change is judged by what it can reach and not by every word in
+ * the line: "Remove-Item draft.md; Get-Content README.md" is two ordinary things.
+ */
+export function checkPowerShell(rawCommand, cfg) {
+  const line = plain(rawCommand);
+  const commands = readCommands(rawCommand);
+  const read = asText(commands);
+  const block = (reason) => ({ verdict: "block", reason });
+  let ask = null;
+
+  // 1. The command patterns: git, databases, cloud services, disks. One
+  // command at a time, so "git push; '{0}' -f $x" is not a push with -f.
+  for (const text of [read, ...line.split(/[;|&\n]+/)]) {
+    const found = matchPatterns(text, "PowerShell", cfg);
+    if (found?.verdict === "block") return found;
+    ask = ask || found;
+  }
+  if (/\/\/[.?]\/PhysicalDrive\d/i.test(line)) return block("writing straight to a disk device");
+  for (const c of commands) {
+    const found = c.bash && checkBash(c.bash, cfg); // bash -c, wsl: Bash's own rules
+    if (found && found.verdict === "block") return found;
+    if (found && found.verdict === "ask") ask = ask || found;
+  }
+
+  // 2. Key files, named anywhere, in any way PowerShell can write a path.
+  let hit = commandNames(line, cfg.zeroAccessPaths) || commandNames(read, cfg.zeroAccessPaths);
+  const seen = new Set();
+  const kept = new Map(); // each command without what it leaves out: -Exclude '*.lock'
+  for (const c of commands) {
+    const out = leftOut(c);
+    const without = (words) => (out.size ? words.filter((w) => !out.has(w)) : words);
+    kept.set(c, { ...c, words: without(c.words), args: without(c.args) });
+    for (const w of c.words) {
+      if (hit) break;
+      const file = /^(?:[a-z]:|[/~$])/i.test(w.v) ? w.v : `./${w.v}`;
+      if (seen.has(file)) continue;
+      // ".*" is every hidden file when it is read, and often just a pattern elsewhere
+      const star = !out.has(w) && (c.name === "get-content" ? /\/\.[^/]*\*[^/]*$/ : /\/\.\w[^/]*\*[^/]*$/).test(file);
+      if (!out.has(w)) seen.add(file);
+      hit = pathHits(file, cfg.zeroAccessPaths) || (star && globReaches(file, cfg.zeroAccessPaths));
+    }
+  }
+  if (hit) return block(`Access to protected path blocked: ${hit}`);
+
+  // 3. What each command deletes or changes.
+  const text = (c) => asText([c, ...insideOf(c, commands)].map((x) => kept.get(x)));
+  /** The same for a whole pipeline, without the parts that only pick or sort: they add no files. */
+  const files = (stages) => {
+    const all = stages.flatMap((c) => [c, ...insideOf(c, commands)]);
+    const picks = new Set(all.filter((c) => PICKS.test(c.name)).flatMap((c) => [c, ...insideOf(c, commands)]));
+    return all.filter((c) => !picks.has(c)).map((c) => kept.get(c));
+  };
+  const next = new Map(commands.filter((c) => c.from >= 0).map((c) => [commands[c.from], c]));
+  const onward = (c) => {
+    const all = [];
+    for (let x = c; x; x = next.get(x)) all.push(x);
+    return all;
+  };
+  const setters = (name) => commands.filter((c) => c.sets === name);
+  const moves = commands.filter((c) => /^(?:set|push)-location$/.test(c.name)).map(text);
+  /** All that a piece of a line can point at: itself, what its variables were given, the folder it runs in. */
+  const reach = (from) => {
+    const all = [from, ...moves];
+    const done = new Set();
+    for (const todo = variables(from); todo.length; ) {
+      const name = todo.pop();
+      if (done.has(name)) continue;
+      done.add(name);
+      const given = setters(name).map((c) => asText(files(onward(c))));
+      if (!given.length) return `${all.join("\n")}\n${read}`; // the line does not say, so take all of it, as in Bash
+      all.push(...given);
+      todo.push(...given.flatMap(variables));
+    }
+    return all.join("\n");
+  };
+  // Variables that hold a list of files, "$_" first.
+  const lists = new Set(["_", "psitem", "input"]);
+  const isList = (t) => LOOKS_UP.test(t) || variables(t).some((v) => lists.has(v));
+  for (let n = 0; n !== lists.size; ) {
+    n = lists.size;
+    for (const c of commands) if (c.sets && !lists.has(c.sets) && (isList(asText(files([c]))) || LOOKS_UP.test(asText(files(onward(c)))))) lists.add(c.sets);
+  }
+  /** Is this files somebody named? 'a.txt', Get-Item a.txt, or a variable that was given just that. */
+  const named = (stages, known = new Set()) => {
+    const all = files(stages);
+    const t = asText(all);
+    return (
+      all.length > 0 &&
+      all.every((c) => NAMES.test(c.name)) &&
+      !/[*?]/.test(t) &&
+      variables(t).every((v) => {
+        if (lists.has(v)) return false;
+        if (known.has(v)) return true;
+        known.add(v);
+        const given = setters(v);
+        return given.length > 0 && given.every((c) => named(onward(c), known));
+      })
+    );
+  };
+  // Through the pipe comes a list, unless it is files somebody named.
+  const givenList = (c) => !named(before(c, commands));
+  const withGiven = (c) => asText(files([c, ...before(c, commands)]));
+  const THIS_ONE = /\$(?:_|psitem)(?!\w)/gi;
+  /** The files behind "$_" when the loop around a command goes over named ones, else null. */
+  const behind = (c) => {
+    if (text(c).search(THIS_ONE) < 0) return null;
+    const loop = commands.find((f) => f.name === "foreach-object" && f.piped && insideOf(f, commands).includes(c));
+    return loop && !givenList(loop) ? asText(files(before(loop, commands))) : null;
+  };
+
+  const deletes = [];
+  const changes = [];
+  for (const c of commands) {
+    if (rehearses(c)) continue;
+    const says = (re) => c.args.some((w) => re.test(w.v));
+    if (ERASES_A_DRIVE.has(c.name) || (c.name === "format" && says(/^[a-z]:\/?$/i))) return block(`${c.name} wipes a drive`);
+    if (/^sdelete(?:64)?$/.test(c.name)) return block("sdelete destroys file contents permanently");
+    if (c.name === "clear-content") return block(EMPTIES);
+    if (c.name === "set-content" && writesNothing(c)) return block(EMPTIES);
+    if (c.name === "foreach-object" && c.piped && says(/^Delete$/i)) {
+      deletes.push({ from: withGiven(c), many: givenList(c), targets: [] });
+      changes.push(withGiven(c));
+    }
+    if (c.name === "remove-item") {
+      if (says(/^\/+s$/i)) return block("del /s and rd /s delete everything in a folder, all the way down");
+      const these = behind(c);
+      const from = these === null ? withGiven(c) : `${text(c).replace(THIS_ONE, "")}\n${these}`;
+      deletes.push({
+        from,
+        many: c.piped ? givenList(c) : isList(these === null ? asText(files([c])) : from),
+        // "@how" hands over options from elsewhere, and "-rf" is a habit from Bash
+        folders: option(c, "recurse") || says(/^(?:@\w|-rf$|-fr$)/i),
+        force: option(c, "force"),
+        targets: [c, ...before(c, commands)].flatMap((x) => x.words.map((w) => (w.quoted ? w.v : w.v.replace(/^-\w+:?/, "")))),
+      });
+    }
+    if (c.name === "git" && /^rm$/i.test(c.args[0]?.v)) deletes.push({ from: text(c), folders: says(/^(?:-[a-z]*[rf][a-z]*|--force)$/i) && !says(/^--cached$/), targets: [] });
+    if (WRITES.has(c.name) && (c.name !== "attrib" || says(/^[+-][rahs]$/i))) changes.push(TAKES_FILES.has(c.name) ? withGiven(c) : text(c));
+    if (c.writesTo.length) changes.push(c.writesTo.join(" "));
+  }
+  for (const m of line.matchAll(DOTNET_DELETE)) {
+    const [, variable, isStatic, given] = m;
+    const from = isStatic ? given : variable ? `$${variable}` : asText(readCommands(line[m.index] === ")" ? bracketed(line, m.index) : line));
+    deletes.push({
+      from,
+      many: isList(from),
+      folders: /\$true|,\s*1\b|recurs|AllContents/i.test(given),
+      targets: [given.match(/^\s*(['"]?)([^'",)]*)\1/)[2].trim()],
+    });
+  }
+  if (DOTNET_EMPTY.test(line)) return block(EMPTIES);
+  if (DOTNET_WRITE.test(line)) changes.push(line);
+
+  for (const d of deletes) {
+    if (d.many) return block(MANY);
+    if (d.folders && d.targets.some(isRoot)) return block("this deletes a whole drive or a whole home folder");
+    hit = commandNames(reach(d.from), cfg.noDeletePaths);
+    if (hit) return block(`Deletion of protected path blocked: ${hit}`);
+    if (d.folders || d.force) ask = ask || { verdict: "ask", reason: "a delete with -Recurse or -Force can remove whole folders" };
+  }
+  for (const from of changes) {
+    hit = commandNames(reach(from), [...cfg.readOnlyPaths, ...POWERSHELL_READ_ONLY]);
+    if (hit) return block(`Modification of read-only path blocked: ${hit}`);
+  }
   return ask || { verdict: "allow" };
 }
 
@@ -189,19 +427,40 @@ export function checkWrite(filePath, cfg) {
   return { verdict: "allow" };
 }
 
-/** Could a search glob like ".env*" or "**\/*.pem" land on a protected name? */
-function globReaches(glob, patterns) {
-  const last = String(glob).replace(/\\/g, "/").split("/").pop() || "";
+/** Could a search glob like ".env*" or "**\/*.pem" land on a protected name? `start` is the folder it looks in. */
+function globReaches(glob, patterns, start = "") {
+  const full = expand(glob);
+  const way = full.split("/");
+  const last = way.pop() || "";
   if (!last.includes("*") && !last.startsWith(".")) return null;
-  const re = new RegExp("^" + escapeRe(last).replace(/\\\*/g, ".*") + "$", "i");
-  for (const pat of patterns) {
-    const name = String(pat).replace(/\/$/, "").split("/").pop().replace(/\*/g, "");
-    if (name && re.test(name)) return pat;
+  const landsOn = (part) => {
+    const re = new RegExp("^" + escapeRe(part).replace(/(?:\\\*)+/g, ".*") + "$", "i");
+    for (const pat of patterns) {
+      const name = String(pat).replace(/\/$/, "").split("/").pop().replace(/\*/g, "");
+      if (name && re.test(name)) return pat;
+    }
+    return null;
+  };
+  if (!/^\*+$/.test(last)) return landsOn(last);
+  // Only stars is everything in that folder. "daily/*" is how a plain file
+  // search looks, not a reach for a key. It is one when the way there could go
+  // through a protected folder ("**\/.s*\/*") or starts above one ("~/**").
+  for (const part of way.flatMap((p) => p.split(/[{},]/))) {
+    const hit = !/^\**$/.test(part) && landsOn(part);
+    if (hit) return hit;
   }
-  return null;
+  const place = (p) => p.toLowerCase().replace(/^[a-z]:(?=\/)/, ""); // "/" is also the top of C:
+  const from = full.split(/[*?{[]/)[0];
+  const tops = [from, start && path.posix.normalize(inFolder(start, from || "./"))].filter(Boolean).map(place);
+  return patterns.find((pat) => tops.some((top) => place(expand(pat)).startsWith(top))) || null;
 }
 
-export function checkRead(toolName, input, cfg) {
+/** A path as seen from a folder. */
+const inFolder = (folder, p) => (/^(?:[a-z]:)?\//i.test(p) ? p : `${folder.replace(/\/$/, "")}/${p}`);
+
+export function checkRead(toolName, input, cfg, cwd = "") {
+  const here = expand(cwd);
+  const start = input.path ? inFolder(here, expand(input.path)) : here;
   const targets = toolName === "Read" ? [input.file_path] : [input.path];
   const globs = [];
   if (toolName !== "Read") {
@@ -214,7 +473,7 @@ export function checkRead(toolName, input, cfg) {
   }
   for (const t of targets) {
     if (!t) continue;
-    const hit = pathHits(t, cfg.zeroAccessPaths) || (globs.includes(t) && globReaches(t, cfg.zeroAccessPaths));
+    const hit = pathHits(t, cfg.zeroAccessPaths) || (globs.includes(t) && globReaches(t, cfg.zeroAccessPaths, start));
     if (hit)
       return {
         verdict: "block",
@@ -262,7 +521,7 @@ export function decide(payload, cfg) {
   const input = payload.tool_input || {};
 
   if (event === "PostToolUse") {
-    if (tool !== "Bash" && tool !== "Read") return { verdict: "allow" };
+    if (!["Bash", "PowerShell", "Read"].includes(tool)) return { verdict: "allow" };
     const found = scanSecrets(outputText(payload));
     if (!found.length) return { verdict: "allow" };
     return {
@@ -275,9 +534,10 @@ export function decide(payload, cfg) {
   }
 
   if (tool === "Bash") return checkBash(String(input.command || ""), cfg);
+  if (tool === "PowerShell") return checkPowerShell(String(input.command || ""), cfg);
   if (["Edit", "Write", "MultiEdit", "NotebookEdit"].includes(tool))
     return checkWrite(String(input.file_path || input.notebook_path || ""), cfg);
-  if (["Read", "Grep", "Glob"].includes(tool)) return checkRead(tool, input, cfg);
+  if (["Read", "Grep", "Glob"].includes(tool)) return checkRead(tool, input, cfg, payload.cwd);
   return { verdict: "allow" };
 }
 
