@@ -678,6 +678,13 @@ group("broken", () => {
     fs.writeFileSync(c.patterns, JSON.stringify(list));
     assert(both(c.guard, "git push --force", "git push --force").join() === "block,block", both(c.guard, "git push --force", "git push --force").join());
   });
+  test("a note with a line of dashes under \"Dining Rm\" does not hang it, in both", () => {
+    const line = "-".repeat(60);
+    for (const [ask, command] of [[bash, `echo 'Dining Rm\n${line}' >> notes.md`], [posh, `@'\nDining Rm\n${line}\n'@ | Add-Content notes.md`], [bash, `echo 'rmdir ${line}'`]]) {
+      const t = Date.now();
+      assert(ask(command) === "allow" && Date.now() - t < 500, `${short(command)}: ${ask(command)}, ${Date.now() - t} ms`);
+    }
+  });
   test("half a command, or a very odd one, never trips it", () => {
     const odd = ["'", '"', "\"$(", "@'\n", "@\"\nx", "((((", "}}}}", "|||", "&", "`", "$(", "<#", "#", ">", "2>", ">&", "powershell -c", "cmd /c", "iex", "-", "--", "%", "$", "@", "\0", "\u{1f9f1}", "ri", "ri -", "ri :", "a".repeat(200_000), "(".repeat(5_000), "powershell -c ".repeat(400), "\"".repeat(9_999), "ri $(".repeat(2_000), "- ".repeat(20_000)];
     for (const c of odd) {
