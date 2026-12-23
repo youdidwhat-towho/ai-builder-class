@@ -4,3 +4,4 @@ plugins/*/package.json
 .search-index.json
 .heartbeat
 .reflected
+dist/

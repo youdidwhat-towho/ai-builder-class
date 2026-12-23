@@ -43,6 +43,15 @@ function main() {
 
   say("=== YOUR SECOND BRAIN ===");
   say(name ? `${greeting()}, ${name}. Today is ${today()}.` : `${greeting()}. Today is ${today()}.`);
+  // Their work and what is on their plate, so the session opens knowing who it
+  // is working for. Nothing else in MEMORY.md is printed here.
+  const { work, now } = workLines(memory);
+  if (work) say(`YOUR WORK: ${work}`);
+  if (now.length) {
+    say("WORKING ON NOW:");
+    for (const line of now.slice(0, 5)) say("  " + line);
+    if (now.length > 5) say(`  (${now.length - 5} more in MEMORY.md)`);
+  }
   say();
 
   // Today's captures. This is the single capture door, so it is the
@@ -126,6 +135,36 @@ function main() {
   say(backupLine(vault));
 
   console.log(out.join("\n"));
+}
+
+/**
+ * The "work:" line and the "Working on now" section of MEMORY.md.
+ *
+ * "work:" counts only above the first ## heading, where the interview writes
+ * it, so a decision parked further down is never mistaken for it. Comments,
+ * empty bullets and unfilled <placeholders> are not answers.
+ */
+function workLines(memory) {
+  const lines = memory.replace(/<!--[\s\S]*?-->/g, "").split(/\r?\n/);
+  const filled = (s) => s && !/^<.*>$/.test(s);
+  let work = null;
+  let section = null;
+  const now = [];
+  for (const line of lines) {
+    const heading = line.match(/^##\s+(.*?)\s*$/);
+    if (heading) {
+      section = heading[1].toLowerCase();
+      continue;
+    }
+    if (section === null && !work) {
+      const m = line.match(/^\s*(?:[-*]\s*)?work:\s*(.*?)\s*$/i);
+      if (m && filled(m[1])) work = m[1];
+    } else if (section === "working on now") {
+      const text = line.replace(/^\s*[-*](?:\s+|$)/, "").trim();
+      if (filled(text) && !/^-{3,}$/.test(text)) now.push(text);
+    }
+  }
+  return { work, now };
 }
 
 function greeting() {

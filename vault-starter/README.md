@@ -5,9 +5,11 @@ This is a working vault, not an empty template. Open it in Obsidian and start us
 ## Five minutes to useful
 
 1. Open Obsidian, **Open folder as vault**, pick this folder.
-2. Open `CLAUDE.md` and fill in the four lines under **Who I am**. That is the
-   highest-value five minutes you will spend today.
-3. Point Claude at this folder (see `../docs/first-hour.md` if you are not sure how).
+2. Point Claude at this folder and say **"let's set up my second brain"**. It
+   reads `BOOTSTRAP.md`, interviews you, and writes the answers into
+   `MEMORY.md` and `CLAUDE.md`. That is the highest-value fifteen minutes you
+   will spend today.
+3. Not sure how to point Claude at a folder? See `docs/first-hour.md` in the kit.
 4. Open today's file in `daily/` and dump one real thing from your week into it.
    Messy is fine.
 5. Ask Claude: **"what's in my daily note, and what should I do about it?"**
@@ -36,13 +38,16 @@ capture dies. Claude files it later.
 ## What goes where
 
 - `daily/`: the front door. One file per day, append only.
-- `deals/`: one file per live deal
-- `contacts/`: people
-- `properties/`: one card per property, kept forever, even on dead deals
-- `reference/`: save anything, find it later
+- `projects/`: one file per thing you are trying to finish
+- `people/`: one file per real working relationship
 - `decisions/`: what you decided and why, so you stop re-deciding
 - `operations/`: your processes and checklists
+- `reference/`: save anything, find it later
+- `connections/`: written by Claude overnight, if you installed the plugin
+- `archive/`: finished, not deleted
 - `_templates/`: starting points. Copy, don't edit these.
+
+Add folders for whatever you actually work on, named the way you name them.
 
 ## MEMORY.md
 

@@ -1,0 +1,28 @@
+name: Kit checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Both install routes ship the same kit
+        run: bash scripts/check-parity.sh
+      - name: Kit tests
+        run: node scripts/test-kit.mjs
+      - name: Zip route builds
+        run: bash scripts/build-zip.sh "$RUNNER_TEMP/dist"
+      - name: Plugin manifests are valid JSON
+        run: |
+          node -e 'JSON.parse(require("fs").readFileSync(".claude-plugin/marketplace.json"))'
+          node -e 'JSON.parse(require("fs").readFileSync("plugins/second-brain/.claude-plugin/plugin.json"))'

@@ -75,9 +75,13 @@ function isScaffolding(name) {
   return n === "readme.md" || n === "bootstrap.md";
 }
 
-/** Every markdown file in the vault, skipping machinery and archives. */
+/**
+ * Every markdown file in the vault, skipping machinery, archives and the
+ * blank note templates. An empty template is all headings ("Waiting on",
+ * "Next step"), so it outranked the real note that answered the question.
+ */
 function vaultFiles(vault) {
-  const skip = new Set([".git", ".obsidian", "node_modules", "archive", ".trash"]);
+  const skip = new Set([".git", ".obsidian", "node_modules", "archive", ".trash", "_templates"]);
   const found = [];
   const walk = (dir) => {
     let entries;

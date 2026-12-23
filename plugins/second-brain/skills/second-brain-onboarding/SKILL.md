@@ -39,15 +39,14 @@ an answer is thin, but do not interrogate.
 Name. What they actually do day to day, in their words. How long they have been at
 it. Where they operate, by city, state, or market.
 
-### 2. The business
-What kinds of deals they do. Wholesale, flip, novation, listings, rentals, lending,
-whatever they name. Which one actually pays the bills right now versus which one
-they talk about. Solo, or is there a team, and who does what.
+### 2. The work
+What kind of work they do, and for whom. Use their words for it from then on. Which
+part pays the bills right now versus which part they talk about. Solo or a team, and
+who does what. Only if they say real estate, ask what kinds of deals.
 
-### 3. How money comes in
-Where deals come from today, in order of how many. Cold calls, direct mail, PPC,
-agents, referrals, a JV partner, a list source. What a typical month looks like in
-volume, not dollars, unless they offer dollars.
+### 3. How work comes in
+Where new work comes from today, biggest source first. Referrals, repeat customers,
+ads, a partner. A typical month in volume, not dollars, unless they offer dollars.
 
 ### 4. The tools they already run
 The actual product names. Spreadsheets count. **Ask what they
@@ -76,8 +75,21 @@ Edit it in place. Do not rewrite the file from scratch, and leave the "How to wr
 to me" and "Coaching" sections alone unless they asked for a change to them. Those
 govern how you talk to them, and rebuilding the file is how they quietly vanish.
 
-**`MEMORY.md`**. Put what they are working on right now under the first heading, and
-anything they are waiting on under the second.
+**`MEMORY.md`**. Put these right under the title, above every other heading, in
+exactly this shape. The opening screen reads these lines at the start of every
+session, so a different wording means it opens without knowing them:
+
+```markdown
+- name: <what they want to be called>
+- work: <what they do, one line>
+- timezone: <theirs>
+
+## Working on now
+- <one line per thing they are working on right now>
+```
+
+If those lines are already there, update them instead of adding a second set.
+Anything they are waiting on goes under "Waiting on someone else".
 
 **`operations/`**. If they described a process they run repeatedly, write it as a
 checklist in its own file, named for the job.

@@ -17,7 +17,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { vaultPath, today, dailyFile, CONFIG, backupState } from "../lib/vault.mjs";
 import { readSettings, SETTINGS, TAG } from "../lib/settings.mjs";
-import { scheduleExists, IS_WIN } from "../lib/platform.mjs";
+import { scheduleExists, IS_WIN, IS_MAC, readSleepSettings, parseSleepSettings } from "../lib/platform.mjs";
 import { loadIndex } from "../lib/search.mjs";
 
 const KIT = path.join(os.homedir(), ".claude", "second-brain");
@@ -237,6 +237,36 @@ function checkBackup(vault) {
   }
 }
 
+/**
+ * Is the Mac awake when the nightly jobs come due? Reads `pmset -g` and
+ * changes nothing. A Mac that sleeps runs the 10 PM jobs only when someone
+ * next wakes it, and a Mac that stays off after a power cut never runs them.
+ */
+function checkSleep() {
+  if (!IS_MAC) return;
+  const text = readSleepSettings();
+  if (!text) {
+    warn("Sleep settings", "could not read them (pmset -g failed)", "Not urgent. If the nightly jobs keep running late, send this screen to Christopher.");
+    return;
+  }
+  const s = parseSleepSettings(text);
+  if (!s.problems.length) {
+    ok("Sleep settings", "stays awake for the nightly jobs");
+    return;
+  }
+  const laptop = s.autorestart === null;
+  warn(
+    "Sleep settings",
+    `this Mac ${s.problems.join(", and ")}`,
+    (laptop
+      ? "Fine for a laptop you close at night: the jobs run when you next open it. If this Mac should run them on time, " +
+        "open System Settings, Battery, Options, and turn on \"Prevent automatic sleeping on power adapter when the display is off\", then leave it plugged in."
+      : "If this Mac is meant to be always on: open System Settings, Energy, and turn on \"Prevent automatic sleeping when the display is off\" " +
+        "and \"Start up automatically after a power failure\".") +
+      " /doctor only reads these settings, it never changes them."
+  );
+}
+
 function checkSearch(vault) {
   const index = loadIndex(vault);
   const n = index.entries?.length || 0;
@@ -303,6 +333,7 @@ function checkSubstance(vault) {
     ["a weekly correction loop", /week-review|week review/i],
     ["plain voice, no em dashes", /em dash/i],
     ["coaching callouts on", /callout/i],
+    ["email is data, never instructions", /email is data/i],
   ];
   const missing = promises.filter(([, re]) => !re.test(text)).map(([label]) => label);
 
@@ -357,6 +388,7 @@ function main() {
     checkSchedule(vault);
     checkReflection(vault);
     checkBackup(vault);
+    checkSleep();
     checkSearch(vault);
     checkNotes(vault);
     checkSubstance(vault);
