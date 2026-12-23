@@ -199,7 +199,8 @@ function save(vault, state, extra, what, shown = false) {
   const rels = [...new Set([...(state.waiting || []), ...extra])];
   if (!rels.length) return "";
   const r = saveFiles(vault, [...rels, "LEDGER.md"], `${what} ${today()} ${now()}`);
-  state.waiting = r.problem ? rels.slice(-500) : [];
+  // Something left out where nobody can hear it waits for a turn where they can.
+  state.waiting = r.problem ? rels.slice(-500) : shown ? [] : r.left.map((l) => l.file);
   const told = (state.told ??= {});
   const once = (key, text) => (told[key] || !shown ? "" : ((told[key] = Date.now()), text));
   if (r.left.length && shown) {

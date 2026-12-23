@@ -100,8 +100,12 @@ const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 
 const domain = () => `gui/${process.getuid()}`;
 const xml = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
+/** Left behind while a job is off because of us. Until it is back on, it is owed a start. */
+const owed = (job) => path.join(kitHome(), `restart-${job}`);
+
 /** Is this job switched on right now? One that was unloaded or disabled stays that way. */
 function macJobIsOn(job) {
+  if (fs.existsSync(owed(job))) return true;
   try {
     launchctl("print", `${domain()}/${label(job)}`);
   } catch (err) {
@@ -119,6 +123,7 @@ function loadMacJob(job) {
   for (let i = 0; ; i++) {
     try {
       launchctl("bootstrap", domain(), plist(job));
+      fs.rmSync(owed(job), { force: true });
       return;
     } catch (err) {
       if (i >= 8) throw err; // it takes launchd a moment to let go of the old one
@@ -131,7 +136,11 @@ function loadMacJob(job) {
 function moveJob(job) {
   const text = jobText(job);
   const hit = text?.match(KIT_PATH);
-  if (!hit) return false;
+  if (!hit) {
+    if (!text || !fs.existsSync(owed(job))) return false;
+    loadMacJob(job);
+    return true;
+  }
   if (IS_MAC) {
     let next = text.replace(`<string>${hit[0]}</string>`, () => `<string>${xml(RUNNER)}</string>\n    <string>${job}</string>`);
     if (next === text) return false; // not the shape setup writes, so not ours to edit
@@ -142,11 +151,14 @@ function moveJob(job) {
     replace(plist(job), next);
     if (!on) return true; // the new path waits in the file for the day it is switched back on
     try {
-      launchctl("bootout", `${domain()}/${label(job)}`);
+      if (!fs.existsSync(owed(job))) {
+        fs.writeFileSync(owed(job), "");
+        launchctl("bootout", `${domain()}/${label(job)}`);
+      }
       loadMacJob(job);
     } catch (err) {
       replace(plist(job), text); // the job as it was beats no job
-      if (!macJobIsOn(job)) loadMacJob(job);
+      loadMacJob(job);
       throw err;
     }
     return true;
@@ -184,10 +196,10 @@ export function settingsFiles() {
 function moveStatusBar(file) {
   const text = fs.readFileSync(file, "utf8");
   const command = JSON.parse(text).statusLine?.command;
-  const hit = typeof command === "string" && command.match(KIT_PATH);
-  if (!hit) return false;
+  if (typeof command !== "string") return false;
   // Only the path. Somebody may have built a longer command around it.
-  const moved = command.replace(new RegExp(`(["']?)${literal(hit[0])}\\1`), () => `${JSON.stringify(RUNNER)} statusline`);
+  const moved = command.replace(/"[^"]*"|'[^']*'|[^\s"']+/g, (word) => (new RegExp(`^["']?${KIT_PATH.source}["']?$`).test(word) ? `${JSON.stringify(RUNNER)} statusline` : word));
+  if (moved === command) return false;
   const next = text.replace(JSON.stringify(command), () => JSON.stringify(moved));
   if (next === text || JSON.parse(next).statusLine.command !== moved) return false;
   if (fs.readFileSync(file, "utf8") !== text) return false; // Claude Code just wrote it. Next time.
@@ -238,7 +250,7 @@ const barIn = (file) => {
 const settled = () => {
   try {
     const i = JSON.parse(fs.readFileSync(INSTALLED, "utf8"));
-    return i.root === ROOT && i.version === VERSION && i.repaired === true && !settingsFiles().some((f) => KIT_PATH.test(barIn(f)));
+    return i.root === ROOT && i.version === VERSION && i.repaired === true && !JOBS.some((j) => fs.existsSync(owed(j))) && !settingsFiles().some((f) => KIT_PATH.test(barIn(f)));
   } catch {
     return false;
   }

@@ -237,6 +237,7 @@ const KEYS = [
   // Spelled out in a note: "password: tiger-lily-9". The value has to look like
   // one, with letters and a digit in it, or "password: ask Ann" would count.
   /\b[\w-]*(?:password|passwd|passcode|secret|api[_ -]?key|token)['"]?\s*(?:is|:|=)\s*['"`]?(?!1password)(?=[^\s'"`]*\d)(?=[^\s'"`]*[a-z])[^\s'"`,;]{8,}/i,
+  /\b(?:password|passwd|passcode)['"]?\s*(?:(?:is|:|=)\s*['"`]?\d{6,}|[:=]\s*['"`]?(?=[^\s'"`]*[a-z])[^\s'"`,;]*[^\s'"`,;.a-z][^\s'"`,;]*[a-z][^\s'"`,;]*(?<=[^\s'"`,;]{6,}))(?=$|[\s'"`,;.])/im,
 ];
 
 const ALL_KEYS = new RegExp(KEYS.map((k) => `(?:${k.source})`).join("|"), "gi");
@@ -246,8 +247,8 @@ const SPOKEN = /((?:pass ?phrase)\s*(?:is|:|=)\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\n.]+
 export function hideKeys(text) {
   return text
     .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END[^\n]*|$)/g, "<hidden key>")
-    .replace(ALL_KEYS, "<hidden key>")
-    .replace(SPOKEN, (_, phrase, word) => `${phrase || word}<hidden>`);
+    .replace(SPOKEN, (_, phrase, word) => `${phrase || word}<hidden>`) // first, or a key pattern could take only half of it
+    .replace(ALL_KEYS, "<hidden key>");
 }
 
 /** Why something with this name, size and content must stay out of history. Null when it is fine. */
@@ -353,37 +354,47 @@ function trySave(vault, rels, message) {
     if (fs.existsSync(`${theirs}.lock`)) return outcome("busy", "something else is using the history right now");
     // Only what is changed and not yet staged. A file somebody staged by hand
     // is on its way into a save of theirs.
-    let files = changed(vault, rels).filter((c) => /^( [MDT]|\?\?)$/.test(c.code) && !c.file.endsWith("/")).map((c) => c.file);
+    const rows = changed(vault, rels);
+    const staged = new Set(rows.filter((c) => /^[^ ?]/.test(c.code)).map((c) => c.file));
+    let files = [...new Set(rows.filter((c) => !c.file.endsWith("/") && !staged.has(c.file)).map((c) => c.file))];
     if (!files.length) return outcome(null, null);
 
     // The save is put together beside the staging area, never in it, so what
     // somebody has staged there is neither saved nor lost.
     const index = `${theirs}.second-brain-${process.pid}`;
-    const born = tryGit(vault, ["rev-parse", "-q", "--verify", "HEAD"]);
+    // Built with git's own parts instead of "git commit", so nothing, not even
+    // a check somebody hung on commits, can add a file after it was judged.
+    const parent = tryGit(vault, ["rev-parse", "-q", "--verify", "HEAD"]);
     const left = [];
     try {
       for (;;) {
         if (fs.existsSync(theirs)) fs.copyFileSync(theirs, index); // it knows which files are unchanged, so git need not read them all
-        if (born) git(vault, ["read-tree", "-m", "-i", "HEAD"], { timeout: 8000, index });
+        if (parent) git(vault, ["read-tree", "-m", "-i", parent], { timeout: 8000, index });
         else fs.rmSync(index, { force: true });
         inBatches(files, (some) => (git(vault, [lit, "add", "--", ...some], { timeout: 8000, index }), []));
         const bad = unsafeStaged(vault, files, TURN_LIMIT, index);
         if (!bad.length) break;
         left.push(...bad);
-        files = files.filter((f) => !bad.some((b) => b.file === f));
-        if (!files.length) return outcome(null, null, left);
+        const fewer = files.filter((f) => !bad.some((b) => b.file === f || b.file.startsWith(`${f}/`)));
+        if (!fewer.length || fewer.length === files.length) return outcome(null, null, left);
+        files = fewer;
       }
-      // Signing can open a passphrase window. Not for an automatic local save.
-      git(vault, [...identityArgs(vault), "-c", "commit.gpgsign=false", "commit", "-q", "-m", message], { timeout: 8000, index });
+      const tree = git(vault, ["write-tree"], { timeout: 8000, index });
+      if (parent && tree === git(vault, ["rev-parse", `${parent}^{tree}`])) return outcome(null, null, left);
+      const id = git(vault, [...identityArgs(vault), "commit-tree", tree, ...(parent ? ["-p", parent] : []), "-m", message], { timeout: 8000 });
+      // Only if the history still ends where it did a moment ago.
+      git(vault, ["update-ref", "-m", `commit: ${message}`, "HEAD", id, parent || "0".repeat(id.length)], { timeout: 8000 });
     } catch (err) {
-      if (/nothing to commit|nothing added/.test(`${err.stdout}`)) return outcome(null, null, left);
       const why = reason(err);
-      return outcome(/index\.lock|cannot lock/i.test(why) ? "busy" : "failed", why, left);
+      return outcome(/\.lock|cannot lock|but expected|already exists/i.test(why) ? "busy" : "failed", why, left);
     } finally {
       fs.rmSync(index, { force: true });
     }
     // Tell the staging area that these files are now as saved.
-    inBatches(files, (some) => (tryGit(vault, [lit, "reset", "-q", "--", ...some], { timeout: 8000 }), []));
+    for (let i = 0; i < 10; i++) {
+      if (inBatches(files, (some) => (tryGit(vault, [lit, "reset", "-q", "--", ...some], { timeout: 8000 }) === null ? [1] : [])).length === 0) break;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100); // somebody is using it this moment
+    }
     return outcome(null, null, left, files.length);
   });
   return done || outcome("busy", "another chat is saving right now");

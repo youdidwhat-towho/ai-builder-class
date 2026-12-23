@@ -249,11 +249,13 @@ group("saving", async () => {
     c.writes("projects/wifi.md", "The wifi password: tiger-lily-9\n");
     c.writes("projects/setup.md", `${"API_KEY"}=madeUpValue222333\n`);
     c.writes("reference/token.txt", "x\n");
-    const fine = ["password: ask Ann", "The password is in 1Password", "the secret is patience", "token of thanks, 12 boxes", "Passwords change on 2026-12-24", "API key: see the shop"];
+    c.writes("projects/door.md", "password: red-fox-forest\n");
+    c.writes("projects/alarm.md", "passcode: 12345678\n");
+    const fine = ["password: ask Ann", "The password is in 1Password", "the secret is patience", "token of thanks, 12 boxes", "Passwords change on 2026-12-24", "API key: see the shop", "the password is case-sensitive", "password: required"];
     fine.forEach((t, i) => c.writes(`projects/fine-${i}.md`, `${t}\n`));
     c.claude("Done.");
     const said = c.turn()?.systemMessage || "";
-    for (const no of ["projects/wifi.md", "projects/setup.md", "reference/token.txt"]) assert(!w.inHistory(no) && said.includes(no), `${no}: ${said}`);
+    for (const no of ["projects/wifi.md", "projects/setup.md", "reference/token.txt", "projects/door.md", "projects/alarm.md"]) assert(!w.inHistory(no) && said.includes(no), `${no}: ${said}`);
     fine.forEach((t, i) => assert(w.inHistory(`projects/fine-${i}.md`), `held back for nothing: ${t}`));
     assert(!/river|orange/.test(hideKeys('My passphrase is "purple river orange earth", ok')) && !/river|orange/.test(hideKeys("pass phrase: purple river orange earth")), "a passphrase shows");
   });
@@ -265,12 +267,17 @@ group("saving", async () => {
     w.put("draft.md", "and one I am still writing\n");
     const c = chatIn(w);
     c.says("add a page and read my draft");
-    c.does("Bash", { command: "sed -n 1,5p draft.md && cp draft.md /dev/null" });
+    w.put("gone.md", "x\n");
+    w.git("add", "gone.md");
+    w.git("commit", "-q", "-m", "x", "--", "gone.md");
+    w.git("rm", "-q", "--cached", "gone.md"); // staged to go, and still on disk
+    c.does("Bash", { command: "cp draft.md /dev/null; touch gone.md draft.md" });
     c.writes("projects/kitchen.md", "# Kitchen\n");
     c.claude("Done.");
     c.turn();
     assert(w.inHistory("projects/kitchen.md") && !w.inHistory("draft.md"), w.git("show", "--stat"));
     assert(w.git("show", ":draft.md") === "the version I staged", "the staged version is gone");
+    assert(/^D  gone.md/m.test(w.git("status", "--porcelain")), "what was staged to go came back");
     assert(!fs.readdirSync(path.join(w.vault, ".git")).some((n) => /second-brain/.test(n)), "a working file was left behind");
   });
 
@@ -320,11 +327,13 @@ group("saving", async () => {
     const git = (...a) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: top, encoding: "utf8", env: w.env }).stdout;
     git("init", "-q", "-b", "main");
     fs.writeFileSync(path.join(top, "private.md"), "not a note\n");
+    fs.writeFileSync(path.join(top, "staged.md"), "on its way into another save\n");
+    git("add", "staged.md");
     fs.writeFileSync(path.join(top, "vault", "passwords.md"), "x\n");
     fs.writeFileSync(path.join(top, "vault", "note.md"), "x\n");
     w.run(BACKUP, [path.join(top, "vault")]);
     const saved = git("ls-tree", "-r", "--name-only", "HEAD");
-    assert(/vault\/note.md/.test(saved) && !/private.md|passwords.md/.test(saved), saved);
+    assert(/vault\/note.md/.test(saved) && !/private.md|passwords.md|staged.md/.test(saved), saved);
   });
 
   await test("an old lock that cannot be removed does not hang the chat", async (w) => {
@@ -345,7 +354,6 @@ group("saving", async () => {
     c.claude("Done.");
     assert(w.run(MEMORY, ["turn"], c.payload("StopFailure", { error: "rate_limit" })) === "", "it spoke where nobody can hear it");
     c.claude("Back.");
-    c.writes("reference/passwords.txt", "y\n");
     assert(/passwords.txt/.test(c.turn()?.systemMessage), "it was never mentioned");
   });
 
@@ -459,21 +467,37 @@ group("saving", async () => {
     assert(!/error|corrupt|missing/i.test(w.git("fsck")), w.git("fsck"));
   });
 
-  await test("a save that git refuses says so once, and leaves the staging area as it was", (w) => {
+  await test("a check somebody hung on commits cannot slip a refused file in", (w) => {
     w.repo();
     const hook = path.join(w.vault, ".git", "hooks", "pre-commit");
-    fs.writeFileSync(hook, "#!/bin/sh\necho 'error: not today' >&2\nexit 1\n");
+    fs.writeFileSync(hook, "#!/bin/sh\ngit add -A\n");
     fs.chmodSync(hook, 0o755);
     const c = chatIn(w);
-    c.says("start the kitchen page");
+    c.says("file these");
     c.writes("projects/kitchen.md", "# Kitchen\n");
+    c.writes("reference/token.json", "{}\n");
     c.claude("Done.");
-    const said = c.turn()?.systemMessage || "";
-    assert(/not today/.test(said) && /notes are in your files/.test(said), said);
-    assert(/^\?\? projects\/kitchen.md/m.test(w.git("status", "--porcelain")), "the staging area changed");
-    c.claude("Again.");
-    assert(c.turn() === null, "it said it twice");
+    c.turn();
+    assert(w.inHistory("projects/kitchen.md") && !w.inHistory("reference/token.json"), w.git("show", "--stat"));
   });
+
+  if (!WIN)
+    await test("a save that git refuses says so once, and leaves the staging area as it was", (w) => {
+      w.repo();
+      const objects = path.join(w.vault, ".git", "objects");
+      const all = [objects, ...fs.readdirSync(objects).map((n) => path.join(objects, n))];
+      for (const d of all) fs.chmodSync(d, 0o555);
+      const c = chatIn(w);
+      c.says("start the kitchen page");
+      c.writes("projects/kitchen.md", "# Kitchen\n");
+      c.claude("Done.");
+      const said = c.turn()?.systemMessage || "";
+      c.claude("Again.");
+      const again = c.turn();
+      for (const d of all) fs.chmodSync(d, 0o755);
+      assert(/did not work/.test(said) && /notes are in your files/.test(said) && again === null, `${said} / ${JSON.stringify(again)}`);
+      assert(/^\?\? projects\/kitchen.md/m.test(w.git("status", "--porcelain")), "the staging area changed");
+    });
 
   await test("the nightly job still saves everything, minus the same keys, and names what it left out", (w) => {
     w.repo();
@@ -1042,6 +1066,12 @@ group("words", async () => {
 /* ---------- the day after an update ---------- */
 
 group("update", async () => {
+  // On Windows the repair reads this PC's real jobs. Only on a machine that is
+  // thrown away afterwards, and that never had the kit.
+  if (WIN && (process.env.GITHUB_ACTIONS !== "true" || fs.existsSync(path.join(os.homedir(), ".claude", "second-brain.json")))) {
+    console.log("  [ SKIP ] the update tests: on Windows they only run on a cloud machine");
+    return;
+  }
   const store = (w) => path.join(w.home, ".claude", "plugins", "cache", "ai-builder-class", "second-brain");
   const NOW = JSON.parse(fs.readFileSync(path.join(PLUGIN, ".claude-plugin", "plugin.json"), "utf8")).version;
   /** Put a version in Claude Code's plugin store and on its list. */
@@ -1129,8 +1159,11 @@ group("update", async () => {
     open(w, install(w, NOW));
     assert(await repaired(w), "the repair never finished");
     const runner = JSON.stringify(path.join(w.home, ".claude", "second-brain", "run.mjs"));
-    const now = JSON.parse(fs.readFileSync(settings(w), "utf8")).statusLine.command;
-    assert(now === `echo shop; node ${runner} statusline --wide | cat`, now);
+    const now = () => JSON.parse(fs.readFileSync(settings(w), "utf8")).statusLine.command;
+    assert(now() === `echo shop; node ${runner} statusline --wide | cat`, now());
+    fs.writeFileSync(settings(w), JSON.stringify({ statusLine: { type: "command", command: `echo it; node '${bar}'` } }));
+    open(w, path.join(store(w), NOW));
+    assert(await until(() => now() === `echo it; node ${runner} statusline`), now());
   });
 
   await test("an app's own settings file is moved too, also when it turns up later", async (w) => {
@@ -1298,6 +1331,22 @@ group("update", async () => {
       fs.writeFileSync(bin, real.replace(/print-disabled\).*;;/, "print-disabled) exit 1;;")); // this part may fail: the job is on
       w.run(path.join(root, "lib", "paths.mjs"), ["repair"], {}, env);
       assert(fs.readFileSync(path.join(w.home, "on", "com.secondbrain.backup"), "utf8").includes("run.mjs"), "the running job still has the old path");
+    });
+
+    await test("Mac: a job that could not be switched back on is switched on the next time", async (w) => {
+      const old = install(w, "3.9.0");
+      make(w, old, "backup");
+      const root = install(w, NOW);
+      const bin = path.join(stub(w), "launchctl");
+      const real = fs.readFileSync(bin, "utf8");
+      const env = { PATH: `${stub(w)}${path.delimiter}${w.env.PATH}` };
+      fs.writeFileSync(bin, real.replace(/bootstrap\)/, "bootstrap) exit 5;"));
+      w.run(path.join(root, "lib", "paths.mjs"), ["repair"], {}, env);
+      assert(!fs.existsSync(path.join(w.home, "on", "com.secondbrain.backup")), "the test did not switch it off");
+      fs.writeFileSync(bin, real);
+      open(w, root, env);
+      assert(await until(() => fs.existsSync(path.join(w.home, "on", "com.secondbrain.backup"))), "the backup stays off for good");
+      assert(args(w, "backup")[2] === "backup", JSON.stringify(args(w, "backup")));
     });
 
     await test("Mac: a job whose Node is gone gets the one in use", async (w) => {

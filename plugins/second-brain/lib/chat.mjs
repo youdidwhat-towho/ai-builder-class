@@ -108,7 +108,7 @@ export function speakers(entry, name = "") {
   // Only at the very start: the same tags inside a pasted letter are the letter's.
   const command = /^<command-(name|message)>/.test(text) && text.match(/<command-name>\/?([^<]+)<\/command-name>/);
   if (command && (!kind || kind === "human")) {
-    const words = squash((text.match(/<command-args>([\s\S]*?)<\/command-args>/) || [])[1]);
+    const words = ((text.match(/<command-args>([\s\S]*?)<\/command-args>/) || [])[1] || "").trim();
     return [...out, ...(words ? owner(words, name) : [{ who: "COMMAND", text: `/${command[1]}` }])];
   }
   if (/^<(local-command|bash-)/.test(text)) return [...out, { who: "COMMAND", text }];
@@ -165,7 +165,7 @@ export function writes(b) {
 }
 
 /** Commands that only look. A chat that reads a note did not write it. */
-const LOOKS = /^(cat|ls|head|tail|grep|rg|find|wc|stat|file|diff|cmp|echo|printf|cd|pwd|sort|uniq|cut|tr|jq|which|test|true|less|more|tree|du|date|sleep|open|git (status|diff|log|show|blame)|Get-\w+|Select-String|Test-Path)\b/;
+const LOOKS = /^(sed (?!.*\s-\w*i)|awk|cat|ls|head|tail|grep|rg|find|wc|stat|file|diff|cmp|echo|printf|cd|pwd|sort|uniq|cut|tr|jq|which|test|true|less|more|tree|du|date|sleep|open|git (status|diff|log|show|blame)|Get-\w+|Select-String|Test-Path)\b/;
 const onlyLooks = (cmd) => {
   const plain = cmd.replace(/\d?>\s*(&\d|\/dev\/null)/g, "");
   return !/>|\btee\b|-delete\b|-exec\b|\$\(|`/.test(plain) && plain.split(/\|\||&&|[;|\n]/).every((part) => !part.trim() || LOOKS.test(part.trim()));
@@ -290,7 +290,7 @@ export function readChat(file, name = "") {
 export function leftover(chat, vault, long = false) {
   const rest = chat.events.slice(chat.lastSave + 1);
   const spoke = (e) => e.who === "OWNER" || e.who === "SENT";
-  if (!chat.events.some(spoke)) return null; // jobs and scripts answer to whoever started them
+  if (!chat.events.some((e) => spoke(e) || (long && e.who === "PASTED"))) return null; // jobs and scripts answer to whoever started them
   const said = rest.filter((e) => (spoke(e) || e.who === "PASTED") && (long || !SMALL_TALK.test(squash(e.text))));
   const steps = rest.filter((e) => e.who === "DID");
   const files = [...new Set(steps.filter((e) => e.finished).flatMap((e) => inVault(vault, e.wrote, e.cwd)))].filter((f) => !BOOKKEEPING.test(f));
@@ -407,7 +407,7 @@ function whatFilledIt(file) {
     if (!e || e.isSidechain) continue;
     const blocks = Array.isArray(e.message?.content) ? e.message.content : [{ type: "text", text: String(e.message?.content || "") }];
     if (e.type === "assistant") {
-      if (!w.start && e.message?.usage) w.start = Math.max(1, total(e.message.usage) - before);
+      if (!w.start && e.message?.usage) w.start = Math.max(1, total(e.message.usage) - (e.message.usage.output_tokens || 0) - before);
       for (const b of blocks) {
         if (b.type === "tool_use") calls.set(b.id, b.name);
         add("the back and forth between you and Claude", size(b.type === "tool_use" ? b.input : b.text || b.thinking));

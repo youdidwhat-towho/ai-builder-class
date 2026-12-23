@@ -64,7 +64,7 @@ function main() {
 
   // Saving now would finish somebody's half-done merge for them, conflict
   // marks and all.
-  const { top, dir } = repoOf(vault);
+  const { top, dir, ours } = repoOf(vault);
   const half = halfDone(vault, dir);
   if (half) {
     writeState(vault, { state: "failed", error: `${half} is half finished in your notes folder, so nothing was saved` });
@@ -81,7 +81,9 @@ function main() {
     git(vault, ["add", "-A", "--", "."]);
     const left = unstageUnsafe(top);
     if (tryGit(vault, ["diff", "--cached", "--quiet"]) !== null) return { committed: false, left };
-    git(vault, [...id, "commit", "-q", "-m", `backup ${today()} ${now()}`]);
+    const only = ours ? null : git(vault, ["diff", "--cached", "--name-only", "--no-renames", "--relative", "-z"], { raw: true });
+    // Inside a bigger project, name the vault's files, so nothing else staged there goes along.
+    git(vault, [...id, "commit", "-q", "-m", `backup ${today()} ${now()}`, ...(only ? ["--pathspec-from-file=-", "--pathspec-file-nul"] : [])], only ? { input: only } : {});
     return { committed: true, left };
   });
   if (!done) throw new Error("something else kept the history locked");
