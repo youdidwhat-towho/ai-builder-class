@@ -599,12 +599,11 @@ group("search", () => {
 const env = { ...process.env, HOME, USERPROFILE: HOME };
 const run = (payload, guard = GUARD) => spawnSync(process.execPath, [guard], { input: typeof payload === "string" ? payload : JSON.stringify(payload), encoding: "utf8", env, timeout: 30_000 });
 const pre = (tool_name, command) => ({ hook_event_name: "PreToolUse", tool_name, tool_input: { command } });
-/** What Claude Code makes of it: exit 2 or a "deny" is a refusal, "ask" a question. */
+/** What Claude Code makes of it: exit 2 is a refusal, a printed "ask" a question. */
 function answer(r) {
   if (r.status === 2) return "block";
   if (r.status !== 0) return `failed (${r.status})`;
-  const said = r.stdout.trim() ? JSON.parse(r.stdout).hookSpecificOutput : null;
-  return { deny: "block", ask: "ask" }[said?.permissionDecision] || "allow";
+  return r.stdout.trim() && JSON.parse(r.stdout).hookSpecificOutput.permissionDecision === "ask" ? "ask" : "allow";
 }
 
 group("answers", () => {
@@ -612,8 +611,10 @@ group("answers", () => {
     const { hooks } = JSON.parse(fs.readFileSync(path.join(PLUGIN, "hooks", "hooks.json"), "utf8"));
     for (const event of ["PreToolUse", "PostToolUse"])
       for (const tool of ["Bash", "PowerShell"]) {
-        const hits = hooks[event].filter((g) => new RegExp(`^(?:${g.matcher})$`).test(tool)).flatMap((g) => g.hooks).filter((h) => /guard\.mjs/.test(h.command));
+        const hits = hooks[event].filter((g) => new RegExp(`^(?:${g.matcher})$`).test(tool)).flatMap((g) => g.hooks).filter((h) => /guard\.mjs/.test([h.command, ...(h.args || [])].join(" ")));
         assert(hits.length === 1, `${event} for ${tool}: the guard runs ${hits.length} times`);
+        // Started without a shell: quicker, and a crash is not taken for a refusal.
+        if (tool === "PowerShell") assert(hits[0].command === "node" && hits[0].args?.length === 1, `${event}: ${JSON.stringify(hits[0])}`);
       }
   });
   test("both shells get the same three answers from the real script", () => {
