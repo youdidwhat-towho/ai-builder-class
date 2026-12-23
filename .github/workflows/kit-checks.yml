@@ -27,11 +27,12 @@ jobs:
           node -e 'JSON.parse(require("fs").readFileSync(".claude-plugin/marketplace.json"))'
           node -e 'JSON.parse(require("fs").readFileSync("plugins/second-brain/.claude-plugin/plugin.json"))'
 
-  # The memory features and the repair after an update, on every kind of
-  # machine the kit is sold for. People's laptops, not servers: a file lock, a
-  # path with a drive letter or a scheduled job behaves differently on each.
+  # The memory features, the repair after an update and the safety guard, on
+  # every kind of machine the kit is sold for. People's laptops, not servers: a
+  # file lock, a path with a drive letter or a scheduled job behaves differently
+  # on each.
   memory:
-    name: Memory on ${{ matrix.name }}
+    name: Memory and guard on ${{ matrix.name }}
     strategy:
       fail-fast: false
       matrix:
@@ -49,5 +50,7 @@ jobs:
           node-version: ${{ matrix.node }}
       - name: Machine
         run: node -p "process.platform + ' ' + process.arch + ', Node ' + process.version"
+      - name: Guard tests
+        run: node scripts/test-guard.mjs
       - name: Memory tests
         run: node scripts/test-memory.mjs
