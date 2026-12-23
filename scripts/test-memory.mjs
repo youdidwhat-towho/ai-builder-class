@@ -1183,7 +1183,7 @@ group("update", async () => {
   });
 
   await test("running setup again does not bring the first interview back", async (w) => {
-    const setup = fs.readFileSync(path.join(PLUGIN, "lib", "setup.mjs"), "utf8");
+    const setup = fs.readFileSync(path.join(PLUGIN, "lib", "setup.mjs"), "utf8").replace(/\r\n/g, "\n"); // Windows checks files out with its own line ends
     const copyTree = new Function("fs", "path", `${setup.match(/function copyTree[\s\S]*?\n}\n/)[0]}; return copyTree;`)(fs, path);
     fs.rmSync(path.join(w.vault, "BOOTSTRAP.md"));
     fs.rmSync(path.join(w.vault, "archive"), { recursive: true });
