@@ -55,7 +55,10 @@ installs the newer version. To do it yourself with clicks instead: type
 now**. (It only finds an update when the kit's version number has gone up,
 which every release does.)
 
-Then **fully quit and reopen** (or type `/reload-plugins`), and run `/doctor`.
+Then **fully quit and reopen**, and run `/doctor`. The first time the new
+version opens, it moves the nightly jobs and the status bar over to itself.
+You do nothing for that. (`/reload-plugins` loads the new skills without
+quitting, but the jobs only move when a chat opens.)
 
 If you ever copied the kit's skills into your skills folder before, Claude
 will offer to move those old copies aside so the plugin's are the ones that

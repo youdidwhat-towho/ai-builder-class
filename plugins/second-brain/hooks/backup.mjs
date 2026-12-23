@@ -16,68 +16,21 @@
 //   failed   there is a remote and the push did not land. Loud on purpose.
 //
 // No model, no network beyond the push itself, no dependency beyond git.
-// Never touches note content. Never deletes. Never force-pushes. A repo
-// gets created if there is none, because local history on day one is
-// still worth more than nothing.
+// Never touches note content. Never deletes. Never force-pushes. Never saves
+// a key or a file GitHub would refuse; it names what it left out, and /doctor
+// shows it. A repo gets created if there is none, because local history on
+// day one is still worth more than nothing.
 //
 // Usage: node backup.mjs [vault-path]
 
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
-import { pathToFileURL } from "node:url";
-import { vaultPath, today, now, read, backupState } from "../lib/vault.mjs";
+import { fileURLToPath } from "node:url";
+import { vaultPath, today, now, backupState } from "../lib/vault.mjs";
+import { gitPath, git, tryGit, reason, ensureIgnore, identityArgs, repoOf, halfDone, withLock, unstageUnsafe } from "../lib/git.mjs";
 
 /** State file the heartbeat, session-start and doctor read. Lives in the vault, git-ignored. */
 export const STATE_FILE = ".backup";
-
-/** Machine-local files that must never ride along in a backup. */
-const IGNORE = [
-  "# Search index, rebuilt on demand. Large and machine-specific.",
-  ".search-index.json",
-  "",
-  "# Local state written by the daily jobs.",
-  ".heartbeat",
-  ".reflected",
-  ".maintenance",
-  ".backup",
-  "",
-  ".DS_Store",
-  "",
-];
-
-function git(vault, args, timeout = 30_000) {
-  return execFileSync("git", args, {
-    cwd: vault,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-    timeout,
-  }).trim();
-}
-
-function tryGit(vault, args, timeout) {
-  try {
-    return git(vault, args, timeout);
-  } catch {
-    return null;
-  }
-}
-
-/** The last useful line of a git failure, for a human. */
-function reason(err) {
-  const text = (err.stderr?.toString() || err.stdout?.toString() || err.message || "").trim();
-  const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
-  // git says the real cause on its first "fatal:" or "error:" line and then
-  // adds advice. The advice is what a last-line grab returns, and "and the
-  // repository exists." is not a reason anybody can act on.
-  const line =
-    lines.find((l) => /^(fatal|error):/i.test(l)) ||
-    lines.find((l) => !/^(To |remote: *$|hint:|Please )/.test(l)) ||
-    lines[0] ||
-    "unknown";
-  return line.replace(/^(fatal|error):\s*/i, "").slice(0, 200);
-}
 
 function writeState(vault, state) {
   try {
@@ -90,32 +43,6 @@ function writeState(vault, state) {
   }
 }
 
-/** Make sure the machine-local files stay out of the repo. Idempotent. */
-function ensureIgnore(vault) {
-  const file = path.join(vault, ".gitignore");
-  const have = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
-  const want = IGNORE.filter((l) => l && !l.startsWith("#") && !have.split("\n").includes(l));
-  if (!have) fs.writeFileSync(file, IGNORE.join("\n"), "utf8");
-  else if (want.length) fs.appendFileSync(file, "\n" + want.join("\n") + "\n", "utf8");
-}
-
-/**
- * A commit needs an author. Most people never set one, and a nightly job
- * that dies on "please tell me who you are" is a backup that never ran.
- * Use the name they gave at onboarding, fall back to the login name.
- */
-function identityArgs(vault) {
-  const hasName = tryGit(vault, ["config", "user.name"]);
-  const hasEmail = tryGit(vault, ["config", "user.email"]);
-  if (hasName && hasEmail) return [];
-  const memory = read(vault, "MEMORY.md");
-  const m = memory.match(/^[ \t]*[-*]?[ \t]*name:[ \t]*(\S.*)$/im);
-  const login = os.userInfo().username || "second-brain";
-  const name = (m ? m[1].trim() : login) || login;
-  const email = `${login.toLowerCase().replace(/[^a-z0-9._-]+/g, "-")}@second-brain.local`;
-  return ["-c", `user.name=${name}`, "-c", `user.email=${email}`];
-}
-
 function main() {
   const vault = process.argv[2] ? path.resolve(process.argv[2]) : vaultPath();
   if (!vault || !fs.existsSync(vault)) {
@@ -123,9 +50,7 @@ function main() {
     process.exit(1);
   }
 
-  try {
-    git(vault, ["--version"]);
-  } catch {
+  if (!gitPath()) {
     writeState(vault, { state: "failed", error: "git is not installed on this machine" });
     console.error("backup: git is not installed, nothing can be saved");
     process.exit(1);
@@ -137,19 +62,35 @@ function main() {
   }
   ensureIgnore(vault);
 
-  // Commit whatever changed since last night.
-  const id = identityArgs(vault);
-  let committed = false;
-  if (git(vault, ["status", "--porcelain"])) {
-    git(vault, ["add", "-A"]);
-    git(vault, [...id, "commit", "-q", "-m", `backup ${today()} ${now()}`]);
-    committed = true;
+  // Saving now would finish somebody's half-done merge for them, conflict
+  // marks and all.
+  const { dir } = repoOf(vault);
+  const half = halfDone(dir);
+  if (half) {
+    writeState(vault, { state: "failed", error: `${half} is half finished in your notes folder, so nothing was saved` });
+    console.error(`backup: ${half} is half finished, nothing was saved`);
+    process.exit(1);
   }
+
+  // Commit whatever changed since last night, minus keys and files too big for
+  // GitHub. A chat may be saving its own notes this minute; wait for it.
+  const id = identityArgs(vault);
+  const done = withLock(dir, 30_000, () => {
+    if (!git(vault, ["status", "--porcelain"])) return { committed: false, left: [] };
+    git(vault, ["add", "-A"]);
+    const left = unstageUnsafe(vault);
+    if (tryGit(vault, ["diff", "--cached", "--quiet"]) !== null) return { committed: false, left };
+    git(vault, [...id, "commit", "-q", "-m", `backup ${today()} ${now()}`]);
+    return { committed: true, left };
+  });
+  if (!done) throw new Error("something else kept the history locked");
+  const { committed } = done;
+  const left = done.left.map((l) => `${l.file} (${l.why})`);
 
   // Anywhere to push to?
   const remote = tryGit(vault, ["remote", "get-url", "origin"]);
   if (!remote) {
-    writeState(vault, { state: "local", committed, remote: null, error: null });
+    writeState(vault, { state: "local", committed, remote: null, error: null, left });
     console.log(
       `backup: ${committed ? "committed" : "nothing new"}, no remote connected. ` +
         "History is on this laptop only."
@@ -161,19 +102,19 @@ function main() {
   const upstream = tryGit(vault, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]);
   const behind = upstream ? Number(tryGit(vault, ["rev-list", "--count", "@{u}..HEAD"]) || 0) : 1;
   if (!committed && behind === 0) {
-    writeState(vault, { state: "pushed", committed: false, remote, error: null });
+    writeState(vault, { state: "pushed", committed: false, remote, error: null, left });
     console.log("backup: nothing new, remote is current");
     return;
   }
 
   try {
     const args = upstream ? ["push", "-q"] : ["push", "-q", "-u", "origin", "HEAD"];
-    git(vault, args, 90_000);
+    git(vault, args, { timeout: 90_000 });
     writeState(vault, {
       state: "pushed",
       committed,
       remote,
-      error: null,
+      error: null, left,
       pushedAt: new Date().toISOString(),
     });
     console.log(`backup: pushed to ${remote}`);
@@ -187,7 +128,7 @@ function main() {
 
 // Only run when executed directly. Importing this file (doctor, tests)
 // must never trigger a backup.
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))) {
   try {
     main();
   } catch (err) {

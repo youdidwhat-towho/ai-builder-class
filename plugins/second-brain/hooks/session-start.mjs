@@ -21,6 +21,8 @@ import {
   read,
   backupState,
 } from "../lib/vault.mjs";
+import { opened } from "./memory.mjs";
+import { repairIfNew } from "../lib/paths.mjs";
 
 function main() {
   const vault = vaultPath();
@@ -76,7 +78,9 @@ function main() {
   const yFile = dailyFile(vault, daysAgo(1));
   if (fs.existsSync(yFile)) {
     const y = fs.readFileSync(yFile, "utf8");
-    const tomorrow = y.match(/##+\s*Tomorrow\s*\n([\s\S]*?)(\n##|\s*$)/i);
+    // "Tomorrow starts here" is what end-of-day writes. This used to look for
+    // a bare "Tomorrow", so the list never showed.
+    const tomorrow = y.match(/^##+[ \t]*Tomorrow\b[^\n]*\n([\s\S]*?)(?=^#{1,6}\s|$(?![\s\S]))/im);
     if (tomorrow) {
       say("YOU SAID YOU'D DO TODAY:");
       for (const line of tomorrow[1].trim().split("\n").slice(0, 4)) {
@@ -134,7 +138,30 @@ function main() {
   say(heartbeatLine(vault));
   say(backupLine(vault));
 
+  // An earlier chat that ended without a goodbye gets written down now, and a
+  // chat that was just shortened is told where its details went.
+  for (const line of quietly(() => opened(payload(), vault)) || []) say(line);
+  quietly(repairIfNew);
+
   console.log(out.join("\n"));
+}
+
+/** What Claude Code says about this chat. Empty when run by hand. */
+function payload() {
+  try {
+    return process.stdin.isTTY ? {} : JSON.parse(fs.readFileSync(0, "utf8"));
+  } catch {
+    return {};
+  }
+}
+
+/** The greeting comes first. Nothing extra may cost them that. */
+function quietly(fn) {
+  try {
+    return fn();
+  } catch {
+    return null;
+  }
 }
 
 /**

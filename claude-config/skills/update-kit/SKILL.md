@@ -71,6 +71,10 @@ The first fetches the kit's latest catalog. The second installs the newer
 version, if there is one; it says so when it is already the latest. Read what
 they print and tell the user the version they are now on.
 
+The nightly jobs, the status bar and search move to the new version by
+themselves the first time Claude is opened again (kit 3.10.0 and later). Do not
+edit them by hand. `/doctor` says so if one is left on an old version.
+
 If you cannot run commands here (the Claude desktop app's Code tab without
 permission, for example), have them type `/plugin`, open the **Installed** tab,
 pick `second-brain`, and choose **Update now**. That is clicking, not pasting.
@@ -116,7 +120,8 @@ kit's README. Do not push.
 1. **List what they now have**, and name anything new since last time.
 2. **Tell them to fully quit and reopen Claude Code** (or the desktop app). Not
    a new conversation, an actual restart. On a plugin install, `/reload-plugins`
-   also works. This is the single most common reason someone thinks the update
+   loads the new skills too, but the nightly jobs only move over when a chat is
+   opened. This is the single most common reason someone thinks the update
    failed.
 3. **After the restart**, have them ask what skills you have, and check the new one
    is really listed. On a plugin install, run `/doctor` too. An update you did not

@@ -114,22 +114,29 @@ async function main() {
   // ---- Daily jobs --------------------------------------------------------
   try {
     const { scheduleDaily } = await load("platform.mjs");
+    // The jobs name a path with no version in it, so the next update cannot
+    // strand them. See lib/run.mjs.
+    const { RUNNER, installRunner } = await load("paths.mjs");
+    installRunner({ repaired: true });
     const beat = scheduleDaily({
       label: "com.secondbrain.heartbeat",
-      scriptPath: path.join(PLUGIN, "hooks", "heartbeat.mjs"),
+      scriptPath: RUNNER,
+      args: ["heartbeat"],
       hour: 7,
       minute: 30,
     });
     const reflect = scheduleDaily({
       label: "com.secondbrain.reflect",
-      scriptPath: path.join(PLUGIN, "hooks", "reflect.mjs"),
+      scriptPath: RUNNER,
+      args: ["reflect"],
       hour: 22,
       minute: 0,
     });
     // After reflection, so the night's connection note rides along.
     const backup = scheduleDaily({
       label: "com.secondbrain.backup",
-      scriptPath: path.join(PLUGIN, "hooks", "backup.mjs"),
+      scriptPath: RUNNER,
+      args: ["backup"],
       hour: 22,
       minute: 20,
     });
@@ -163,8 +170,9 @@ async function main() {
   // ---- Status bar + layout --------------------------------------------
   try {
     const s = await load("settings.mjs");
+    const { statusCommand } = await load("paths.mjs");
     const before = s.readSettings();
-    const { settings: after, changed } = s.applyDisplay(before, path.join(PLUGIN, "hooks"));
+    const { settings: after, changed } = s.applyDisplay(before, statusCommand());
     if (changed.length) {
       s.backup();
       s.writeSettings(after);

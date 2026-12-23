@@ -55,6 +55,10 @@ before that happens. If losing the conversation would cost you something, checkp
 **Why tldr is separate from wrap up:** you may have three real conversations in a day.
 Each one gets its own `tldr`. `wrap up` runs once, at the end, over all of them.
 
+**If you forget both:** with the plugin, a chat that closes, gets cut off or fills up is
+written down in `daily/` by itself. Say `pick up` and the topic to carry on. It is a record
+of who said what, not a write-up. `tldr` is still the better note.
+
 **Why the loop matters more than any single command:** `tldr` and `wrap up` are what make
 `/pickup` work tomorrow. Skip the writers and the reader has nothing to read. Run them for
 a week and you stop starting your day from zero.
@@ -90,15 +94,18 @@ added at install and named the way you say them.
 
 ---
 
-## Three things run on their own
+## What runs on its own
 
 | When | What | Where you see it |
 |---|---|---|
+| After every turn | Your changed notes are saved to history on this machine. | Nowhere, unless something was left out |
+| When a chat is almost full | It hands off, once, with the line that carries on in a new chat. | In the chat |
+| When a chat closes | What mattered is written down, if you did not do it yourself. | `daily/`, a note with `-chat-` in its name |
 | 7:30 every morning | The check-in. Reads your vault and says one true thing about it. | The top of today's daily note |
 | 10:00 every night | Reflection. Finds what kept coming up this week. | `connections/`, and the greeting next morning |
 | 10:20 every night | Backup. Saves everything that changed and pushes it online. | The greeting says whether last night landed |
 
-None of them need you at the keyboard. If any of them stop, the morning
+None of them need you at the keyboard. If a nightly one stops, the morning
 greeting says so in plain words. `/doctor` says why.
 
 ---
