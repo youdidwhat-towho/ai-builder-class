@@ -20,4 +20,4 @@ jobs:
         with:
           node-version: 20
       - run: npm install -g @anthropic-ai/claude-code
-      - run: node .github/old-windows.mjs 172367c 124eae0
+      - run: node .github/old-windows.mjs 172367c de2e0e5
