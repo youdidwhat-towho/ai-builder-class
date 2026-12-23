@@ -22,8 +22,8 @@ jobs:
           - { name: "Windows, Git Bash, newest Claude", os: windows-latest, claude: latest, olds: "v3.9.0,v3.10.0" }
           - { name: "Windows, no Git Bash, newest Claude", os: windows-latest, claude: latest, olds: "v3.9.0,v3.10.0", nobash: no-git-bash }
           - { name: "Windows, no Git Bash, Claude 2.1.308", os: windows-latest, claude: 2.1.308, olds: "v3.10.0", nobash: no-git-bash }
-          - { name: "Windows, no Git Bash, Claude 2.1.290", os: windows-latest, claude: 2.1.290, olds: "v3.10.0", nobash: no-git-bash }
-          - { name: "Windows, Git Bash, Claude 2.1.290", os: windows-latest, claude: 2.1.290, olds: "v3.10.0" }
+          - { name: "Windows, no Git Bash, Claude from August", os: windows-latest, claude: 2.1.240, olds: "v3.10.0", nobash: no-git-bash }
+          - { name: "Windows, Git Bash, Claude from August", os: windows-latest, claude: 2.1.240, olds: "v3.10.0" }
           - { name: "Linux, newest Claude", os: ubuntu-latest, claude: latest, olds: "v3.9.0,v3.10.0" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20

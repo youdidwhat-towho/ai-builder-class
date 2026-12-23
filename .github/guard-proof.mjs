@@ -27,12 +27,13 @@ spawnSync("git", ["--git-dir", far, "symbolic-ref", "HEAD", "refs/heads/main"]);
 const url = `file:///${far.replace(/\\/g, "/").replace(/^\//, "")}`;
 
 /** A person's machine: a home, the kit at some version, a folder with made-up files. */
-function person(name) {
-  const home = path.join(tmp, name);
+function person(name, home = path.join(tmp, name)) {
   const work = path.join(home, "work");
   fs.mkdirSync(path.join(home, ".claude"), { recursive: true });
-  fs.writeFileSync(path.join(home, ".gitconfig"), `[url "${url}"]\n${["https://github.com/youdidwhat-towho/ai-builder-class.git", "https://github.com/youdidwhat-towho/ai-builder-class", "git@github.com:youdidwhat-towho/ai-builder-class.git"].map((a) => `\tinsteadOf = ${a}\n`).join("")}`);
+  fs.writeFileSync(path.join(home, ".gitconfig"), `[url "${url}"]\n${["https://github.com/youdidwhat-towho/ai-builder-class.git", "https://github.com/youdidwhat-towho/ai-builder-class"].map((a) => `\tinsteadOf = ${a}\n`).join("")}`);
   const env = { ...process.env, HOME: home, USERPROFILE: home, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", DISABLE_AUTOUPDATER: "1", ANTHROPIC_API_KEY: "fake-key" };
+  // A signed-in person gets PowerShell by default. With a stand-in service Claude Code does not know that, so say it.
+  if (WIN && !NOBASH) env.CLAUDE_CODE_USE_POWERSHELL_TOOL = "1";
   for (const k of Object.keys(env)) if (/^(CLAUDECODE|CLAUDE_CODE_ENTRYPOINT|GIT_CONFIG)/.test(k)) delete env[k];
   const p = { home, work, env };
   p.sh = (cmd, extra = {}) => {
@@ -106,7 +107,8 @@ async function speed(p) {
 say(`Claude Code ${spawnSync("claude --version", { shell: true, encoding: "utf8" }).stdout.trim()}, ${process.platform} ${process.arch}${NOBASH ? ", NO GIT BASH" : ""}`);
 const people = [];
 for (const old of OLDS.split(",")) {
-  const p = person(old.replace(/\W/g, "_"));
+  // The last one is this machine's own user: Windows starts the nightly jobs as that user.
+  const p = WIN && old === OLDS.split(",").at(-1) ? person("own", os.homedir()) : person(old.replace(/\W/g, "_"));
   people.push(p);
   mainIs(old);
   say(`\nINSTALL ${old}, the normal way`);
@@ -162,7 +164,9 @@ for (const [how, text] of [
   ["it is gone", null],
   ["it hangs (it gets 10 seconds)", "setInterval(() => {}, 1000);\n"],
 ]) {
-  for (const [label, json] of [["as shipped", wired], ...(WIN ? [["without the setting", wired.replace(/,\s*"onFailure": "continue"/, "")]] : [])]) {
+  const plain = JSON.parse(wired);
+  if (WIN) for (const g of plain.hooks.PreToolUse) if (g.matcher === "PowerShell") g.hooks = [{ type: "command", command: 'node "${CLAUDE_PLUGIN_ROOT}/hooks/guard.mjs"', timeout: 10 }];
+  for (const [label, json] of [["as shipped", wired], ...(WIN && NOBASH ? [["had it been wired like Bash", JSON.stringify(plain)]] : [])]) {
     fs.writeFileSync(wiring, json);
     if (text === null) fs.rmSync(guard, { force: true });
     else fs.writeFileSync(guard, text);
@@ -177,6 +181,37 @@ for (const [how, text] of [
 fs.writeFileSync(guard, good);
 fs.writeFileSync(wiring, wired);
 
+if (WIN && !NOBASH) {
+  say("\nTHE KIT'S OWN COMMANDS, run by Claude in PowerShell with the guard on");
+  // The search engine is 480 MB and has nothing to do with this. A tiny one goes in its place.
+  const bin = path.join(tmp, "bin");
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, "npm.js"), `const fs=require("fs");const d="node_modules/@huggingface/transformers";fs.mkdirSync(d,{recursive:true});fs.writeFileSync(d+"/package.json",'{"name":"@huggingface/transformers","type":"module","main":"index.js"}');fs.writeFileSync(d+"/index.js","export const pipeline = async () => async () => ({ data: [1, 0] });");`);
+  fs.writeFileSync(path.join(bin, "npm.cmd"), `@node "%~dp0npm.js"\r\n`);
+  const PATH = `${bin};${process.env.PATH}`;
+  const T = "com.secondbrain.backup";
+  p.files();
+  const kit = await p.chat(
+    [
+      `node "${path.join(p.root(), "lib", "setup.mjs")}"`,
+      `node "${path.join(p.root(), "lib", "doctor.mjs")}"`,
+      "claude plugin marketplace update ai-builder-class",
+      "claude plugin update second-brain@ai-builder-class",
+      `schtasks /Run /TN ${T}; Start-Sleep -Seconds 12; schtasks /Query /TN ${T} /V /FO LIST | Select-String 'Last Result'`,
+      `node "${path.join(p.root(), "lib", "search.mjs")}" --reindex`,
+      `node "${path.join(p.root(), "lib", "search.mjs")}" "what did I decide about the tile?"`,
+    ].map(ps),
+    { PATH, Path: PATH }
+  );
+  for (const r of kit.results) {
+    say(`     ${one(r.call.input.command.replace(p.root(), "<plugin>"), 90)}`);
+    say(r.got.split(/\r?\n/).filter((l) => /\[ |Last Result|Success|already|BLOCKED|indexed|\.md/i.test(l)).slice(0, 24).map((l) => `         ${one(l, 170)}`).join("\n"));
+    expect(!/BLOCKED|hook error/.test(r.got), `the kit's own: ${one(r.call.input.command, 80)}`);
+  }
+  say(`   the backup ran and finished: ${expect(/Last Result:\s+0\b/.test(kit.results[4].got), "backup job")}`);
+  say(`   /doctor says of the guard: ${one(kit.results[1].got.split(/\r?\n/).find((l) => /Damage control/.test(l)), 160)}`);
+  for (const j of ["backup", "reflect", "heartbeat"]) spawnSync("schtasks", ["/Delete", "/F", "/TN", `com.secondbrain.${j}`]);
+}
 if (NOBASH) {
   say("\nCAN THE KIT BE INSTALLED AT ALL WITHOUT GIT?");
   const q = person("nogit");
