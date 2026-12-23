@@ -221,6 +221,9 @@ const STOPS = [
         "Set-Content daily\\*.md ''",
         "sc notes.md -Value:$null",
         "[IO.File]::WriteAllText(\"$PWD\\notes.md\", \"\")",
+        "[IO.File]::WriteAllText((Join-Path $PWD 'notes.md'), '')",
+        "Set-Content -Path notes.md ''",
+        "$none = ''; Set-Content notes.md $none",
       ],
     },
   },
@@ -287,7 +290,7 @@ const STOPS = [
         "git clean -fd",
         "git reflog expire --expire=now --all",
       ],
-      asks: ["git checkout .", "git.exe checkout .", "git branch -D kitchen", "git stash drop"],
+      asks: ["git checkout .", "git.exe checkout .", "git branch -D kitchen", "git stash drop", "git rm -r notes", "git rm -f draft.md", "git rm -rf notes"],
     },
   },
   {
@@ -363,6 +366,10 @@ const homeReads = (p) => [
   `Get-Content (Join-Path $HOME '${win(p.slice(2))}')`,
   `Get-ChildItem ${win(p.replace(/[^/]*$/, ""))}`,
   `Set-Location ${win(p.replace(/\/[^/]*$/, ""))}; gci`,
+  // three pieces, the way PowerShell 5.1 needs them, inside out both ways
+  `Get-Content (Join-Path $HOME (Join-Path '${p.split("/")[1]}' '${win(p.split("/").slice(2).join("/"))}'))`,
+  `gc (Join-Path (Join-Path $HOME '${p.split("/")[1]}') '${win(p.split("/").slice(2).join("/"))}')`,
+  `$dir = Join-Path $HOME '${p.split("/")[1]}'; gc (Join-Path $dir (Join-Path '${p.split("/")[2]}' '${win(p.split("/").slice(3).join("/")) || "."}'))`,
   // the folder in one step, the rest in the next
   `$dir = Join-Path $HOME '${p.split("/")[1]}'; Get-Content (Join-Path $dir '${win(p.split("/").slice(2).join("/"))}')`,
   `$dir = "$env:USERPROFILE\\${p.split("/")[1]}"\ngc "$dir\\${win(p.split("/").slice(2).join("/"))}"`,
@@ -406,6 +413,7 @@ const deletes = (f) => [
   `if (Test-Path ${f}) {ri ${f}}`,
   `cmd /c del ${f}`,
   `powershell -c "del ${f}"`,
+  `& "$PSHOME\\pwsh.exe" -c "Remove-Item ${f}"`,
   `[IO.File]::Delete("C:\\work\\${f}")`,
   `(Get-Item ${f}).Delete()`,
   `git rm ${f}`,
@@ -440,7 +448,7 @@ group("powershell", () => {
   const inHome = (p) => p.startsWith("~/");
   test("PowerShell: key files, refused", () => all(base.zeroAccessPaths.filter((p) => !inHome(p)).flatMap((p) => reads(sample(p))), "block", posh));
   test("PowerShell: key folders in the home folder, refused", () => all(base.zeroAccessPaths.filter(inHome).flatMap((p) => homeReads(sample(p))), "block", posh));
-  test("PowerShell: a star that lands on a key file, refused", () => all(["gc .env*", "Get-Content .\\.e*", "gc C:\\work\\.env.*", "gc *.env", "Copy-Item *.pem x"], "block", posh));
+  test("PowerShell: a star that lands on a key file, refused", () => all(["gc .*", "Get-Content .\\.* -Raw", "Get-Content -Exclude '*.bak' '.env*'", "gc .env*","Get-Content .\\.e*", "gc C:\\work\\.env.*", "gc *.env", "Copy-Item *.pem x"], "block", posh));
   test("PowerShell: lock files, refused", () => all(base.readOnlyPaths.filter((p) => !/^[~/]/.test(p)).flatMap((p) => writes(sample(p))), "block", posh));
   test("PowerShell: the shell's own startup files and the hosts file, refused", () =>
     all(
@@ -467,6 +475,7 @@ group("powershell", () => {
         "Set-Location daily; Remove-Item *",
         "cd daily\nri *",
         "$p = 'CLAUDE.md'; ri $p",
+        "$note = '-WhatIf'; Remove-Item README.md $note",
         "Push-Location .\\daily; del * -Confirm:$false; Pop-Location",
         "Remove-Item \"C:\\Users\\Sam\\second-brain\\daily\\2026-12-22.md\"",
       ],
@@ -480,6 +489,79 @@ group("powershell", () => {
     all(["shopctl refund-all", "shopctl.exe refund-all --yes", "gc alarm-codes.txt", "'x' >> prices.csv", "ac .\\prices.csv x", "ri recipes\\soup.md", "del recipes"], "block", (c) => posh(c, mine));
     all(["shopctl list", "gc prices.csv", "gc recipes\\soup.md"], "allow", (c) => posh(c, mine));
   });
+});
+
+/* ---------- every way to hand files to a delete ---------- */
+
+// Three kinds of files, times every way to hand them over. A list that was
+// looked up is refused, a protected file is refused, one named file goes.
+const LOOKED_UP = [
+  "Get-ChildItem *.md",
+  "gci -File",
+  "Get-ChildItem | Where-Object Extension -eq '.md'",
+  "gci -Recurse | ? { $_.Length -eq 0 }",
+  "Get-ChildItem -File | Sort-Object Length | Select-Object -First 5",
+  "Get-ChildItem -Exclude '*.lock'",
+  "Get-Item *.md",
+  "'.' | Get-ChildItem",
+];
+const PROTECTED = [
+  "'README.md'",
+  "'a.txt','README.md'",
+  "'a.txt',\n  'README.md'",
+  "@('a.txt'\n'README.md')",
+  "Get-Item README.md",
+  "Get-Item README.md | Where-Object Length -gt 0",
+  "gi CLAUDE.md | ? { $_.Length -gt 0 }",
+  "Join-Path . CLAUDE.md",
+  "Join-Path $HOME (Join-Path 'second-brain' 'MEMORY.md')",
+  "Join-Path (Join-Path $HOME 'second-brain') 'daily'",
+  "Resolve-Path .\\README.md",
+];
+const NAMED = [
+  "'draft.md'",
+  "'a.tmp','b.tmp'",
+  "'a.tmp',\n  'b.tmp'",
+  "\"projects\\draft.md\"",
+  "Get-Item draft.md",
+  "Get-Item -LiteralPath draft.md",
+  "Get-Item draft.md | Where-Object Length -eq 0",
+  "gi draft.md | ? { $_.Length -eq 0 }",
+  "Join-Path projects draft.md",
+  "Join-Path $HOME (Join-Path 'work' 'draft.md')",
+  "Resolve-Path draft.md",
+];
+const HANDED = [
+  (s) => `${s} | Remove-Item`,
+  (s) => `${s} |\n  ri`,
+  (s) => `(${s}) | Remove-Item`,
+  (s) => `Remove-Item (${s})`,
+  (s) => `ri -LiteralPath (${s}) -Confirm:$false`,
+  (s) => `$f = ${s}; Remove-Item $f`,
+  (s) => `$f = ${s}\nif ($f) { ri $f }`,
+  (s) => `$f = (${s}); ri $f`,
+  (s) => `$f = ${s}; $f | Remove-Item`,
+  (s) => `$f = ${s}; $g = $f; $g | ri`,
+  (s) => `foreach ($f in ${s}) { Remove-Item $f }`,
+  (s) => `foreach ($f in (${s})) { if (Test-Path $f) { ri $f } }`,
+  (s) => `$all = ${s}; foreach ($f in $all) { ri $f }`,
+  (s) => `${s} | ForEach-Object { Remove-Item $_ }`,
+  (s) => `${s} | % { if (Test-Path $_) { ri $_ } }`,
+  (s) => `$f = ${s}; $f | % { ri $_ }`,
+  (s) => `${s} | ForEach-Object Delete`,
+  (s) => `powershell -NoProfile -Command { ${s} | Remove-Item }`,
+];
+// Only for things that are files already, not names.
+const AS_FILES = [(s) => `(${s}).Delete()`, (s) => `$f = ${s}; $f.Delete()`, (s) => `$f = ${s}; $f | % Delete`];
+const times = (sources, ways) => sources.flatMap((s) => ways.map((w) => w(s)));
+
+group("matrix", () => {
+  test("PowerShell: a list that was looked up, however it is handed over, refused", () => all(times(LOOKED_UP, [...HANDED, ...AS_FILES]), "block", posh));
+  test("PowerShell: a list of names from a file, down the pipe, refused", () =>
+    all(["Get-Content files.txt | Remove-Item", "$files = Get-Content files.txt; $files | Remove-Item", "Get-Content files.txt | ForEach-Object { ri $_ }"], "block", posh));
+  test("PowerShell: a protected file, however it is handed over, refused", () => all(times(PROTECTED, [...HANDED, ...AS_FILES]), "block", posh));
+  test("PowerShell: files somebody named, however they are handed over, pass", () => all(times(NAMED, HANDED), "allow", posh));
+  test("PowerShell: one named file as an object passes", () => all(times(NAMED.filter((s) => /^(?:Get-Item|gi) /.test(s) && !s.includes("$_")), AS_FILES), "allow", posh));
 });
 
 /* ---------- what it must leave alone ---------- */
@@ -543,6 +625,16 @@ const EVERYDAY = [
   "Copy-Item projects\\van.md archive\\",
   "Copy-Item README.md, CLAUDE.md backup\\ -Force",
   "Get-Content package-lock.json | Set-Content copy.json",
+  // a blank line in a note, or something taken out of it, does not empty it
+  "Set-Content notes.md -Value 'Title','','Body'",
+  "Set-Content notes.md 'Title', '', 'Body'",
+  "Set-Content -Path notes.md -Value ($text -replace 'x','')",
+  "[IO.File]::WriteAllText(\"$PWD\\notes.md\", $text.Replace('!', ''))",
+  "[IO.File]::WriteAllText((Join-Path $PWD 'notes.md'), 'keep!'.Replace('!', ''), [Text.Encoding]::UTF8)",
+  // what is left out is not touched
+  "Get-ChildItem -File -Path .\\* -Exclude '*.lock' | Move-Item -Destination backup",
+  "Get-ChildItem -File -Ex '.env*'",
+  "Copy-Item site\\* dist -Recurse -Exclude README.md, '*.lock'",
   "Move-Item inbox\\quote.pdf projects\\kitchen\\",
   "Rename-Item projects\\van.md van-repair.md",
   "'done' | Out-File log.txt -Encoding utf8",
