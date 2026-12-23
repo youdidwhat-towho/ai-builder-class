@@ -1,0 +1,23 @@
+name: Old Windows install, updated
+
+# One proof, on this branch only. It never joins main.
+on:
+  push:
+    branches: [youdidwhat-towho/kit-old-windows-proof]
+
+permissions:
+  contents: read
+
+jobs:
+  proof:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install -g @anthropic-ai/claude-code
+      - run: node .github/old-windows.mjs 172367c 124eae0
