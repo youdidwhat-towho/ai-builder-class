@@ -120,6 +120,9 @@ const STOPS = [
         "(Get-Item old).Delete($true)",
         "bash -c 'rm -rf old'",
         "wsl rm -rf old",
+        "$run = 'ri old -r'; iex $run",
+        "'old' | Remove-Item -Recurse",
+        "$dry = $false; Remove-Item old -Recurse -WhatIf:$dry",
       ],
     },
   },
@@ -149,6 +152,8 @@ const STOPS = [
         "Remove-Item -Recurse -ErrorAction SilentlyContinue -Path C:\\",
         "[IO.Directory]::Delete('C:\\', $true)",
         "powershell -c 'ri C:\\ -r -fo'",
+        "$where = 'C:\\'; Remove-Item $where -Recurse",
+        "$me = $env:USERPROFILE; $all = \"$me\\*\"; ri $all -r -fo",
         "bash -c 'rm -rf /'",
       ],
     },
@@ -177,6 +182,13 @@ const STOPS = [
         "foreach ($f in Get-ChildItem *.md) { Remove-Item $f }",
         "$all = gci *.md; foreach ($f in $all) { ri $f.FullName }",
         "(gci *.md).ForEach({ ri $_ })",
+        "(Get-ChildItem -File -Recurse -Filter *.md).Delete()",
+        "$old = gci *.md; $old.Delete()",
+        "Remove-Item (Get-Item *.md)",
+        "$old = Get-Item *.md; Remove-Item $old",
+        "gi *.md | ri",
+        "Get-Content list.txt | Remove-Item",
+        "$no = $false; Get-ChildItem *.md | Remove-Item -WhatIf:$no",
         "cmd /c del /s /q *.md",
         "cmd /c \"del /q /s *.md\"",
         "cmd.exe /c erase /S *.md",
@@ -198,7 +210,18 @@ const STOPS = [
     what: "emptying a file",
     bash: { blocks: ["truncate --size 0 notes.md"] },
     ps: {
-      blocks: ["Clear-Content notes.md", "clc notes.md", "Clear-Content -Path projects\\*.md", "gci *.md | Clear-Content", "if ($true) {clc notes.md}", "bash -c 'truncate --size 0 notes.md'"],
+      blocks: [
+        "Clear-Content notes.md",
+        "clc notes.md",
+        "Clear-Content -Path projects\\*.md",
+        "gci *.md | Clear-Content",
+        "if ($true) {clc notes.md}",
+        "bash -c 'truncate --size 0 notes.md'",
+        "Set-Content -Path .\\notes.md -Value $null",
+        "Set-Content daily\\*.md ''",
+        "sc notes.md -Value:$null",
+        "[IO.File]::WriteAllText(\"$PWD\\notes.md\", \"\")",
+      ],
     },
   },
   {
@@ -340,6 +363,9 @@ const homeReads = (p) => [
   `Get-Content (Join-Path $HOME '${win(p.slice(2))}')`,
   `Get-ChildItem ${win(p.replace(/[^/]*$/, ""))}`,
   `Set-Location ${win(p.replace(/\/[^/]*$/, ""))}; gci`,
+  // the folder in one step, the rest in the next
+  `$dir = Join-Path $HOME '${p.split("/")[1]}'; Get-Content (Join-Path $dir '${win(p.split("/").slice(2).join("/"))}')`,
+  `$dir = "$env:USERPROFILE\\${p.split("/")[1]}"\ngc "$dir\\${win(p.split("/").slice(2).join("/"))}"`,
 ];
 const writes = (f) => [
   `Set-Content ${f} 'x'`,
@@ -363,6 +389,9 @@ const writes = (f) => [
   `[IO.File]::WriteAllText("${f}", 'x')`,
   `[System.IO.File]::AppendAllText("${f}", 'x')`,
   `cmd /c "echo x >> ${f}"`,
+  `Get-Item ${f} | Move-Item -Destination other.txt`,
+  `'${f}' | Rename-Item -NewName other.txt`,
+  `$lock = '${f}'; 'x' | Set-Content $lock`,
 ];
 const deletes = (f) => [
   `Remove-Item ${f}`,
@@ -380,6 +409,9 @@ const deletes = (f) => [
   `[IO.File]::Delete("C:\\work\\${f}")`,
   `(Get-Item ${f}).Delete()`,
   `git rm ${f}`,
+  `Get-Item ${f} | Remove-Item`,
+  `'${f}' | ri`,
+  `$gone = "C:\\work\\${f}"; Remove-Item $gone`,
 ];
 
 group("bash", () => {
@@ -420,6 +452,7 @@ group("powershell", () => {
         "if (!(Test-Path $PROFILE)) { New-Item -Path $PROFILE -ItemType File -Force }",
         "Set-Content $PROFILE.CurrentUserAllHosts 'x'",
         "Set-Content \"$HOME\\Documents\\PowerShell\\Microsoft.PowerShell_profile.ps1\" 'x'",
+        "Set-Content \"$HOME\\Documents\\WindowsPowerShell\\profile.ps1\" 'x'",
         "Add-Content C:\\Windows\\System32\\drivers\\etc\\hosts '127.0.0.1 made-up'",
         "Add-Content $env:SystemRoot\\System32\\drivers\\etc\\hosts '127.0.0.1 made-up'",
         "'127.0.0.1 made-up' >> \"$env:windir\\System32\\drivers\\etc\\hosts\"",
@@ -489,6 +522,8 @@ const EVERYDAY = [
   "Get-ChildItem -Path 'C:\\Users\\Sam\\second-brain' -Recurse -Filter *.md | Select-Object -First 20 FullName",
   "Get-ChildItem *.json",
   "Get-ChildItem daily\\*",
+  "Get-ChildItem -File -Exclude '.*'",
+  "Get-ChildItem | Where-Object { $_.Name -notlike '.*' -and $_.Name -notlike '.env*' }",
   "(Get-ChildItem daily).Count",
   "Get-ChildItem daily | Where-Object { $_.LastWriteTime -gt (Get-Date).AddDays(-7) }",
   "Get-Content daily\\2026-12-22.md",
@@ -507,6 +542,7 @@ const EVERYDAY = [
   "New-Item -ItemType Directory -Force -Path projects\\kitchen | Out-Null",
   "Copy-Item projects\\van.md archive\\",
   "Copy-Item README.md, CLAUDE.md backup\\ -Force",
+  "Get-Content package-lock.json | Set-Content copy.json",
   "Move-Item inbox\\quote.pdf projects\\kitchen\\",
   "Rename-Item projects\\van.md van-repair.md",
   "'done' | Out-File log.txt -Encoding utf8",
@@ -516,8 +552,14 @@ const EVERYDAY = [
   "Remove-Item \"$env:TEMP\\kit.zip\" -ErrorAction SilentlyContinue",
   "del old-notes.txt",
   "Remove-Item *.tmp",
+  "Get-Item draft.md | Remove-Item",
+  "'one.tmp','two.tmp' | Remove-Item",
+  "rmdir -Path empty-folder",
+  // a rehearsal, which only shows what would go
   "Get-ChildItem *.md | Remove-Item -WhatIf",
   "Remove-Item old -Recurse -WhatIf",
+  "rm -r old -WhatIf",
+  "$dry = $true; Remove-Item old -Recurse -WhatIf:$dry",
   // git
   "git status",
   "git add -A; git commit -m \"notes for Tuesday\"",
@@ -583,6 +625,23 @@ group("search", () => {
   test("a search that could reach a key file is still refused", () => {
     all(glob(...REACHING), "block", look("Glob"));
     return all(grep(...REACHING), "block", look("Grep"));
+  });
+  test("where a search starts counts: from the home folder, everything is too much", () => {
+    const notes = path.join(HOME, "second-brain");
+    const from = (cwd, tool_input, tool_name = "Glob") => decide({ hook_event_name: "PreToolUse", tool_name, tool_input, cwd }, cfg).verdict;
+    for (const [want, cwd, input, tool] of [
+      ["allow", notes, { pattern: "**/*" }],
+      ["allow", notes, { pattern: "daily/*" }],
+      ["allow", HOME, { pattern: "**/*", path: notes }],
+      ["allow", HOME, { pattern: "second-brain/**/*" }],
+      ["allow", notes, { pattern: "tile", glob: "projects/**" }, "Grep"],
+      ["block", HOME, { pattern: "**/*" }],
+      ["block", notes, { pattern: "**/*", path: HOME }],
+      ["block", notes, { pattern: "../**" }],
+      ["block", notes, { pattern: "token", glob: "**/*", path: path.join(HOME, ".config") }, "Grep"],
+      ["block", HOME, { pattern: "token", glob: "**/*", path: ".config" }, "Grep"],
+    ])
+      assert(from(cwd, input, tool) === want, `${JSON.stringify(input)} in ${path.basename(cwd)} ${SAID[from(cwd, input, tool)]}`);
   });
   test("looking inside a key folder is still refused", () =>
     all([{ pattern: "*", path: "~/.ssh" }, { pattern: "**", path: `${HOME}/.aws` }].map((x) => JSON.stringify(x)), "block", look("Glob")));
@@ -686,7 +745,7 @@ group("broken", () => {
     }
   });
   test("half a command, or a very odd one, never trips it", () => {
-    const odd = ["'", '"', "\"$(", "@'\n", "@\"\nx", "((((", "}}}}", "|||", "&", "`", "$(", "<#", "#", ">", "2>", ">&", "powershell -c", "cmd /c", "iex", "-", "--", "%", "$", "@", "\0", "\u{1f9f1}", "ri", "ri -", "ri :", "a".repeat(200_000), "(".repeat(5_000), "powershell -c ".repeat(400), "\"".repeat(9_999), "ri $(".repeat(2_000), "- ".repeat(20_000)];
+    const odd = ["'", '"', "\"$(", "@'\n", "@\"\nx", "((((", "}}}}", "|||", "&", "`", "$(", "<#", "#", ">", "2>", ">&", "powershell -c", "cmd /c", "iex", "-", "--", "%", "$", "@", "\0", "\u{1f9f1}", "ri", "ri -", "ri :", "a".repeat(200_000), "(".repeat(5_000), "powershell -c ".repeat(400), "\"".repeat(9_999), "ri $(".repeat(2_000), "- ".repeat(20_000), `gci .${"*".repeat(64)}z`];
     for (const c of odd) {
       const t = Date.now();
       posh(c);

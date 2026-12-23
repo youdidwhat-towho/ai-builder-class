@@ -23,7 +23,10 @@ const ALIASES = new Map(
     "move-item": "mi mv move",
     "rename-item": "rni ren",
     "tee-object": "tee",
+    "get-item": "gi",
     "get-childitem": "gci ls dir",
+    "resolve-path": "rvpa",
+    "write-output": "echo write",
     "foreach-object": "% foreach",
     "set-location": "sl cd chdir",
     "push-location": "pushd",
@@ -38,6 +41,7 @@ const ALIASES = new Map(
 const KEYWORDS = /^(?:return|throw|exit|else|elseif|do|try|finally|catch|begin|process|end|!|-not|\.)$/i;
 const DEEPEST = 40; // brackets inside brackets; nobody writes more
 const SHELLS_DEEP = 4; // cmd /c inside powershell -Command inside ...
+const LONGEST_VALUE = 2000; // a path or a command, not a page of text
 
 /**
  * One way to write what PowerShell takes in several: slashes for backslashes,
@@ -60,7 +64,8 @@ export function plain(text) {
 }
 
 function commandName(word) {
-  const file = word.replace(/\/+$/, "").split("/").pop().toLowerCase();
+  if (word.startsWith("$")) return ""; // "$old.Count" is a value, not a command
+  const file = (word.split("/").filter(Boolean).pop() || "").toLowerCase();
   const bare = file.replace(/\.(?:exe|com|cmd|bat)$/, "");
   if (bare === "sc" && bare !== file) return file; // sc.exe runs services, sc writes a file
   return ALIASES.get(bare) || bare;
@@ -83,16 +88,24 @@ function closing(s, from) {
 
 /**
  * The commands in a line, the ones inside brackets, strings and other shells
- * included. Each one: `name` in full and in small letters, `args` as
- * { v, quoted }, `piped` when something is handed to it, `sets` when its
- * answer goes into a variable, `writesTo` for "> file", and `inner`, which
- * says where in the list the commands in its own brackets are.
+ * included. Each one:
+ *   name      in full and in small letters, "" for a value on its own
+ *   args      its words, as { v, quoted }
+ *   piped     something is handed to it, by the command at `from` (or -1)
+ *   sets      the variable its answer goes into
+ *   writesTo  the files after ">"
+ *   inner     where in the list the commands in its own brackets are
+ *   bash      what it hands to Bash, which has rules of its own
  */
-export function readCommands(text, depth = 0) {
+export function readCommands(text) {
+  return fillIn(read(text, 0, new Map()));
+}
+
+function read(text, depth, known) {
   const s = plain(text);
   const out = [];
   const outer = [];
-  const fresh = (piped = false) => ({ words: [], name: "", args: [], piped, called: false, sets: null, writesTo: [], inner: [] });
+  const fresh = (piped = false) => ({ words: [], name: "", args: [], piped, from: piped ? out.length - 1 : -1, called: false, sets: null, writesTo: [], inner: [], bash: "" });
   let cmd = fresh();
   let word = null;
   let toFile = false;
@@ -112,20 +125,23 @@ export function readCommands(text, depth = 0) {
   /** Commands from another piece of text, as if in this one's brackets. */
   const within = (text, piped = false) => {
     if (depth >= SHELLS_DEEP || !text.trim()) return;
-    const from = out.length;
-    for (const c of readCommands(text, depth + 1)) out.push({ ...c, piped: c.piped || piped, inner: c.inner.map(([a, b]) => [a + from, b + from]) });
-    cmd.inner.push([from, out.length]);
+    const at = out.length;
+    for (const c of read(text, depth + 1, known)) out.push({ ...c, piped: c.piped || piped, from: c.from < 0 ? -1 : c.from + at, inner: c.inner.map(([a, b]) => [a + at, b + at]) });
+    cmd.inner.push([at, out.length]);
   };
   const endCommand = (piped = false) => {
     endWord();
     toFile = false;
     if (!cmd.words.length && !cmd.inner.length) {
-      if (piped) cmd.piped = true; // a line that starts with "|" goes on from the last
+      // a line that starts with "|" goes on from the last one
+      if (piped) Object.assign(cmd, { piped: true, from: out.length - 1 });
       return;
     }
     settle(cmd);
-    const other = otherShell(cmd, cmd.piped ? out.at(-1) : null);
-    if (other) within(other.text, other.piped);
+    const other = otherShell(cmd, out[cmd.from]);
+    if (other?.bash) cmd.bash = fill(other.text, known);
+    else if (other) within(fill(other.text, known), other.piped);
+    if (cmd.sets) known.set(cmd.sets, valueOf(cmd, out, known));
     out.push(cmd);
     cmd = fresh(piped);
   };
@@ -142,8 +158,8 @@ export function readCommands(text, depth = 0) {
     endCommand();
     if (tooDeep) return void tooDeep--;
     if (!outer.length) return;
-    const [before, from] = outer.pop();
-    if (out.length > from) before.inner.push([from, out.length]);
+    const [before, at] = outer.pop();
+    if (out.length > at) before.inner.push([at, out.length]);
     cmd = before;
   };
 
@@ -214,8 +230,8 @@ function settle(cmd) {
   let i = 0;
   // "$old = Get-ChildItem" and the "$f in Get-ChildItem" of a foreach
   if (words[1] && !words[1].quoted && /^(?:=|in)$/i.test(words[1].v)) {
-    cmd.sets = words[0].v.match(/\$([\w:]+)$/)?.[1].toLowerCase() ?? null;
     if (!words[0].v.includes("$")) return; // Path = 'old' in a list of options is not a command
+    cmd.sets = words[0].v.match(/\$([\w:]+)$/)?.[1].toLowerCase() ?? null;
     i = 2;
   }
   while (words[i] && !words[i].quoted && KEYWORDS.test(words[i].v)) i++;
@@ -229,6 +245,34 @@ function settle(cmd) {
     words.push(whole);
     cmd.args.push(whole);
   }
+}
+
+/** Puts in what variables are known to hold, up to a sensible length. */
+function fill(text, known) {
+  const full = text.replace(/\$(\w+)(?![\w:])/g, (as, name) => known.get(name.toLowerCase()) ?? as);
+  return full.length <= Math.max(text.length, LONGEST_VALUE) ? full : text;
+}
+
+/** What a variable holds after "$x = ...": one word, or one Join-Path. Else null. */
+function valueOf(cmd, commands, known) {
+  const given = cmd.words.slice(2);
+  const inside = insideOf(cmd, commands);
+  const joined = cmd.name === "join-path" ? cmd : !given.length && inside.length === 1 && inside[0].name === "join-path" ? inside[0] : null;
+  const word = joined ? joined.args.at(-1) : given.length === 1 && !inside.length ? given[0] : null;
+  return word && word.v.length <= LONGEST_VALUE ? fill(word.v, known) : null;
+}
+
+/** Fills in the whole line. A variable that is given twice stays one: which of the two is not known here. */
+function fillIn(commands) {
+  const times = new Map();
+  for (const c of commands) if (c.sets) times.set(c.sets, (times.get(c.sets) || 0) + 1);
+  const known = new Map();
+  for (const c of commands) {
+    for (const w of c.words) w.v = fill(w.v, known);
+    c.writesTo = c.writesTo.map((v) => fill(v, known));
+    if (c.sets && times.get(c.sets) === 1) known.set(c.sets, valueOf(c, commands, known));
+  }
+  return commands;
 }
 
 /** What a command hands to another shell, as text, or null. */
@@ -252,12 +296,12 @@ function otherShell(cmd, before) {
     case "pwsh":
       if (words.some((w) => /^-(?:f|fi|fil|file)$/i.test(w.v))) return null;
       return { text: `${after(/^-c(?:o(?:m(?:m(?:a(?:nd?)?)?)?)?)?$/i) ?? skip(/^-(?:ex|ep|v|w|in|o|co|cu)/i)}\n${said}` };
-    case "bash":
     case "sudo":
-    case "wsl":
-      return { text: `${skip(/^(?:-d|-u|--distribution|--user|--cd)$/)}\n${said}` };
     case "invoke-expression":
       return { text: `${skip(/^$/)}\n${said}` };
+    case "bash":
+    case "wsl":
+      return { text: `${skip(/^(?:-d|-u|--distribution|--user|--cd)$/)}\n${said}`, bash: true };
     case "start-process":
       return { text: text(words.filter((w) => w.quoted || !w.v.startsWith("-"))) };
     default:
@@ -269,15 +313,25 @@ function otherShell(cmd, before) {
 export function option(cmd, full) {
   return cmd.args.some((w) => {
     const m = !w.quoted && w.v.match(/^-([a-z]+)(?::(.*))?$/i);
-    return m && (full.startsWith(m[1].toLowerCase()) || (full === "whatif" && /^wi$/i.test(m[1]))) && !/^\$?(?:false|0)$/i.test(m[2] ?? "");
+    return m && full.startsWith(m[1].toLowerCase()) && !/^\$?(?:false|0)$/i.test(m[2] ?? "");
   });
 }
+
+/** Does it only show what it would do? Only when that is certain: "-WhatIf:$maybe" is not. */
+export const rehearses = (cmd) => cmd.args.some((w) => !w.quoted && /^-(?:wh[a-z]*|wi)(?::\$?(?:true|1))?$/i.test(w.v));
 
 /** Every command on a line of its own: its full name, then its words. */
 export const asText = (commands) => commands.map((c) => (c.name ? [c.name, ...c.args.map((w) => w.v)] : c.words.map((w) => w.v)).join(" ")).join("\n");
 
 /** The commands inside a command's own brackets. */
 export const insideOf = (cmd, commands) => cmd.inner.flatMap(([a, b]) => commands.slice(a, b));
+
+/** The commands that hand something to this one through the pipe, first one first. */
+export function before(cmd, commands) {
+  const all = [];
+  for (let i = cmd.from; i >= 0; i = commands[i].from) all.unshift(commands[i]);
+  return all;
+}
 
 /** The variables a piece of text uses, without the ones that hold no file. */
 export const variables = (text) => [...text.matchAll(/[$@](\w+)(?!\w*:)/g)].map((m) => m[1].toLowerCase()).filter((v) => !/^(?:true|false|null|pwd|profile|env)$/.test(v));
