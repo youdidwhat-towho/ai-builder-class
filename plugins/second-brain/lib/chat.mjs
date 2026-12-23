@@ -62,7 +62,7 @@ export function personOpenedIt(file) {
     if (!e) continue;
     const first = speakers(e).find((s) => s.who !== "RESULT");
     if (!first) continue;
-    if (first.who !== "COMMAND") return /^(OWNER|PASTED)$/.test(first.who);
+    if (first.who !== "COMMAND") return /^(OWNER|SENT|PASTED)$/.test(first.who);
     typed = true; // a slash command says little by itself, so read on
   }
   return typed;
@@ -74,13 +74,15 @@ export function personOpenedIt(file) {
  * One line of a chat record, sorted by who really spoke.
  *   OWNER    typed or spoken by the owner in the chat box
  *   PASTED   text the owner pasted in: somebody else's words
+ *   SENT     the owner sent it, but it has several lines, and Claude Code does
+ *            not always say what was typed and what was pasted. So neither do we.
  *   CHANNEL  a message another person or chat sent into this one
  *   COMMAND  a slash command with nothing after it
  *   RESULT   what a tool brought back. Its words are never carried along.
  *   PROGRAM  a script, or an app that is not one of Claude's own for people
  *   MACHINE  Claude Code itself: a notice, a scheduled job
  */
-export function speakers(entry) {
+export function speakers(entry, name = "") {
   if (entry.type === "attachment" && entry.attachment?.type === "queued_command") {
     // Typed while Claude was still working. The record keeps those apart. One
     // that does not say a person sent it counts as somebody else's.
@@ -102,16 +104,17 @@ export function speakers(entry) {
   if (entry.isCompactSummary) return [...out, { who: "MACHINE", text: "(Claude shortened the chat here to make room)" }];
   const kind = entry.origin?.kind;
   if (kind === "channel" || kind === "peer") return [...out, { who: "CHANNEL", text }];
-  const command = text.match(/<command-name>\/?([^<]+)<\/command-name>/);
+  if (entry.entrypoint && !PEOPLE_APPS.test(entry.entrypoint)) return [...out, { who: "PROGRAM", text }];
+  // Only at the very start: the same tags inside a pasted letter are the letter's.
+  const command = /^<command-(name|message)>/.test(text) && text.match(/<command-name>\/?([^<]+)<\/command-name>/);
   if (command && (!kind || kind === "human")) {
     const words = squash((text.match(/<command-args>([\s\S]*?)<\/command-args>/) || [])[1]);
-    return [...out, ...(words ? owner(words) : [{ who: "COMMAND", text: `/${command[1]}` }])];
+    return [...out, ...(words ? owner(words, name) : [{ who: "COMMAND", text: `/${command[1]}` }])];
   }
   if (/^<(local-command|bash-)/.test(text)) return [...out, { who: "COMMAND", text }];
   if ((kind && kind !== "human") || /^<(task-notification|command-|scheduled|cron)/i.test(text)) return [...out, { who: "MACHINE", text }];
   if (/^\[Request interrupted/.test(text)) return [...out, { who: "MACHINE", text }];
-  if (entry.entrypoint && !PEOPLE_APPS.test(entry.entrypoint)) return [...out, { who: "PROGRAM", text }];
-  return [...out, ...owner(text)];
+  return [...out, ...owner(text, name)];
 }
 
 /** Where a letter starts when somebody pastes it in without any marks around it. */
@@ -119,21 +122,27 @@ const LETTER = [
   /^[ \t>]*-{2,}\s*(original|forwarded) message/im,
   /^[ \t>]*begin forwarded message:/im,
   /^[ \t>]*on .{6,160} wrote:\s*$/im,
+  /^[ \t]*(?:here(?:'s| is) (?:an?|the|his|her|their) )?(?:e-?mail|text|message|letter|note|reply|mail|sms|voicemail|dm) (?:i got )?from [^\n:]{1,80}:/im,
+  /^[^\n:]{1,60}\b(?:wrote|writes|said|says|texted|emailed|replied|answered):/im,
   /^[ \t>]*(from|to|sent|date|subject|cc):[^\n]*\n(?:[^\n]*\n){0,4}?[ \t>]*(from|to|sent|date|subject|cc):/im,
   /^[ \t]*>[ \t]*\S/m,
 ];
 
 /** What the owner pasted is not what the owner said. */
-function owner(text) {
+function owner(text, name) {
   const out = [];
+  // Nobody greets themselves by name. "Hi Sam, you approved it" is a letter to Sam.
+  const first = name.split(" ")[0].replace(/[^\p{L}\p{N}-]/gu, "");
+  const letter = first.length > 1 ? [...LETTER, new RegExp(`\\b(?:hi|hey|hello|dear|good (?:morning|afternoon|evening)|thanks|thank you)[ ,]+${first}\\b`, "iu")] : LETTER;
   for (const part of text.split(/(<pasted_content[\s\S]*?(?:<\/pasted_content[^>]*>|$))/)) {
     if (!part.trim()) continue;
     if (part.startsWith("<pasted_content")) {
       out.push({ who: "PASTED", text: part.replace(/<\/?pasted_content[^>]*>/g, "").trim() });
       continue;
     }
-    const at = Math.min(...LETTER.map((re) => part.search(re)).filter((i) => i >= 0), part.length);
-    if (part.slice(0, at).trim()) out.push({ who: "OWNER", text: part.slice(0, at).trim() });
+    const at = Math.min(...letter.map((re) => part.search(re)).filter((i) => i >= 0), part.length);
+    const mine = part.slice(0, at).trim();
+    if (mine) out.push({ who: mine.includes("\n") ? "SENT" : "OWNER", text: mine });
     if (part.slice(at).trim()) out.push({ who: "PASTED", text: part.slice(at).trim() });
   }
   return out;
@@ -228,7 +237,7 @@ function isSave(b) {
   return b.name === "Bash" && /daily\/[^\s"']*\.md/.test(cmd) && />>?|\btee\b/.test(cmd) && SAVE_WORDS.test(cmd);
 }
 
-export function readChat(file) {
+export function readChat(file, name = "") {
   const chat = { id: path.basename(file, ".jsonl"), title: "", events: [], cwd: "", lastSave: -1, saves: 0, last: 0, read: 0 };
   const calls = new Map();
   for (const line of fs.readFileSync(file, "utf8").split("\n")) {
@@ -254,7 +263,7 @@ export function readChat(file) {
       }
       continue;
     }
-    for (const s of speakers(e)) {
+    for (const s of speakers(e, name)) {
       if (s.who === "RESULT") {
         const call = calls.get(s.id);
         if (!call) continue;
@@ -267,7 +276,7 @@ export function readChat(file) {
         continue;
       }
       chat.events.push({ ...s, at });
-      if (s.who === "OWNER") chat.last = Math.max(chat.last, at);
+      if (/^(OWNER|SENT)$/.test(s.who)) chat.last = Math.max(chat.last, at);
     }
   }
   return chat;
@@ -280,9 +289,9 @@ export function readChat(file) {
  */
 export function leftover(chat, vault, long = false) {
   const rest = chat.events.slice(chat.lastSave + 1);
-  const spoke = (e) => e.who === "OWNER";
+  const spoke = (e) => e.who === "OWNER" || e.who === "SENT";
   if (!chat.events.some(spoke)) return null; // jobs and scripts answer to whoever started them
-  const said = rest.filter((e) => (spoke(e) || e.who === "PASTED") && !SMALL_TALK.test(squash(e.text)));
+  const said = rest.filter((e) => (spoke(e) || e.who === "PASTED") && (long || !SMALL_TALK.test(squash(e.text))));
   const steps = rest.filter((e) => e.who === "DID");
   const files = [...new Set(steps.filter((e) => e.finished).flatMap((e) => inVault(vault, e.wrote, e.cwd)))].filter((f) => !BOOKKEEPING.test(f));
   const told = said.some((e) => e.text.length >= 200); // one message, but with something in it
@@ -385,19 +394,20 @@ const KINDS = [
 /** Tokens at the first answer, and roughly how much of each kind came after. */
 function whatFilledIt(file) {
   const w = { start: 0, parts: new Map() };
+  let before = 0; // what the person had put in by the first answer
   const add = (k, n) => w.parts.set(k, (w.parts.get(k) || 0) + n);
   const calls = new Map();
   for (const line of fs.readFileSync(file, "utf8").split("\n")) {
     if (line.includes('"isCompactSummary":true')) {
       w.parts.clear(); // it was shortened here, so what came before is gone from the chat
-      w.start = 0;
+      w.start = before = 0;
     }
     if (!line.includes('"type":"user"') && !line.includes('"type":"assistant"')) continue;
     const e = parse(line);
     if (!e || e.isSidechain) continue;
     const blocks = Array.isArray(e.message?.content) ? e.message.content : [{ type: "text", text: String(e.message?.content || "") }];
     if (e.type === "assistant") {
-      if (!w.start && e.message?.usage) w.start = total(e.message.usage);
+      if (!w.start && e.message?.usage) w.start = Math.max(1, total(e.message.usage) - before);
       for (const b of blocks) {
         if (b.type === "tool_use") calls.set(b.id, b.name);
         add("the back and forth between you and Claude", size(b.type === "tool_use" ? b.input : b.text || b.thinking));
@@ -405,7 +415,10 @@ function whatFilledIt(file) {
     } else if (e.type === "user" && !e.isMeta) {
       for (const b of blocks) {
         if (b.type === "tool_result") add(KINDS.find(([re]) => re.test(calls.get(b.tool_use_id) || "?"))[1], size(b.content));
-        else add("the back and forth between you and Claude", size(b.text));
+        else {
+          add("the back and forth between you and Claude", size(b.text));
+          if (!w.start) before += size(b.text);
+        }
       }
     }
   }

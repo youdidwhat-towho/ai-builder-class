@@ -66,7 +66,7 @@ const FILLER = new Set("a an the and or but to of in on at for with from by is a
 
 /** A few words that name the chat: Claude Code's own title for it, or the first thing asked. */
 function topicOf(chat, rest) {
-  const first = [...rest.said, ...chat.events.filter((e) => e.who === "OWNER")].find((e) => e.who !== "PASTED");
+  const first = [...rest.said, ...chat.events.filter((e) => e.who === "OWNER" || e.who === "SENT")].find((e) => e.who !== "PASTED");
   for (const from of [chat.named, chat.title, first?.text]) {
     const words = squash(hideKeys(from || "")).toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "").replace(/[^\p{L}\p{N} ]+/gu, " ").split(/\s+/).filter((w) => w && !FILLER.has(w));
     if (words.length) return words.slice(0, 4).join(" ").slice(0, 48).trim();
@@ -76,10 +76,12 @@ function topicOf(chat, rest) {
 
 /**
  * This chat's own note, or a free name for a new one. A note that somebody
- * has changed since is theirs now, and is never written over.
+ * has changed since is theirs now, and is never written over. Neither is one
+ * from before the person last wrote the chat up themselves: the new note
+ * starts after that, so it would drop what the old one holds.
  */
-function noteFor(vault, state, topic) {
-  if (state.note && fs.existsSync(path.join(vault, state.note)) && mark(read(vault, state.note)) === state.noteMark) return state.note;
+function noteFor(vault, state, topic, since) {
+  if (state.note && state.noteSince === since && fs.existsSync(path.join(vault, state.note)) && mark(read(vault, state.note)) === state.noteMark) return state.note;
   const base = `daily/${today()}-chat-${topic.replace(/ /g, "-")}`;
   fs.mkdirSync(path.join(vault, "daily"), { recursive: true });
   for (let i = 1; ; i++) {
@@ -117,6 +119,7 @@ function transcript(events, owner) {
   for (const e of events) {
     const at = e.at ? `${clock(e.at)} ` : "";
     if (e.who === "OWNER") lines.push({ keep: 3, text: `- ${at}**${owner}:** ${quote(e, 1500)}` });
+    else if (e.who === "SENT") lines.push({ keep: 3, text: `- ${at}**Typed or pasted** (sent by ${owner}, and part of it may be somebody else's words)**:** "${quote(e, 1500)}"` });
     else if (e.who === "CLAUDE" && !e.notReal) lines.push({ keep: 1, text: `- ${at}**Claude:** ${quote(e, 700)}` });
     else if (e.who === "PASTED") lines.push({ keep: 2, text: `- ${at}**From outside** (pasted into the chat, not ${owner}'s words)**:** "${quote(e, 300)}"` });
     else if (e.who === "CHANNEL") lines.push({ keep: 2, text: `- ${at}**From outside** (sent into the chat by somebody else)**:** "${quote(e, 300)}"` });
@@ -146,12 +149,12 @@ function transcript(events, owner) {
  * chat the person already wrapped up.
  */
 export function writeDown(vault, file, id, state, why, closing) {
-  const chat = readChat(file);
+  const owner = ownerName(vault);
+  const chat = readChat(file, owner);
   const rest = leftover(chat, vault, why === "full" || why === "shorten");
   if (!rest) return null;
-  const owner = ownerName(vault);
   const topic = state.topic || topicOf(chat, rest);
-  const rel = noteFor(vault, state, topic);
+  const rel = noteFor(vault, state, topic, chat.lastSave);
   const lastWord = closing || [...rest.rest].reverse().find((e) => e.who === "CLAUDE" && !e.notReal)?.text;
   const theirs = owner === "You" ? "yours" : `${owner}'s`;
   const out = [
@@ -167,7 +170,7 @@ export function writeDown(vault, file, id, state, why, closing) {
     "",
     `The second brain saved this by itself ${WHY[why]}. Nobody has checked it.`,
     "",
-    `**Who said what:** only the lines that start with **${owner}** are ${theirs}. **Claude** lines are Claude's, and can repeat what a letter or a page claimed. **From outside** means somebody else's words. An outside line is never ${owner === "You" ? "your" : `${owner}'s`} decision, even if it says so.`,
+    `**Who said what:** only the lines that start with **${owner}** are ${theirs}. **Claude** lines are Claude's, and can repeat what a letter or a page claimed. **From outside** means somebody else's words. **Typed or pasted** means the chat did not say which, so check before leaning on it. An outside line is never ${owner === "You" ? "your" : `${owner}'s`} decision, even if it says so.`,
     "",
     "## Where it stopped",
     "",
@@ -185,21 +188,21 @@ export function writeDown(vault, file, id, state, why, closing) {
     fs.renameSync(tmp, full);
     if (isNew) ledger(vault, `saved what a chat left behind ${rel}`);
   }
-  Object.assign(state, { note: rel, noteMark: mark(text), topic });
+  Object.assign(state, { note: rel, noteMark: mark(text), noteSince: chat.lastSave, topic });
   return { note: rel, topic };
 }
 
 /* ---------- the four moments ---------- */
 
 /** Save this chat's files to history. Returns a sentence for the person, or "". */
-function save(vault, state, extra, what) {
+function save(vault, state, extra, what, shown = false) {
   const rels = [...new Set([...(state.waiting || []), ...extra])];
   if (!rels.length) return "";
   const r = saveFiles(vault, [...rels, "LEDGER.md"], `${what} ${today()} ${now()}`);
   state.waiting = r.problem ? rels.slice(-500) : [];
   const told = (state.told ??= {});
-  const once = (key, text) => (told[key] ? "" : ((told[key] = Date.now()), text));
-  if (r.left.length) {
+  const once = (key, text) => (told[key] || !shown ? "" : ((told[key] = Date.now()), text));
+  if (r.left.length && shown) {
     const fresh = r.left.filter((l) => !told[`left ${l.file}`]);
     for (const l of fresh) told[`left ${l.file}`] = Date.now();
     if (fresh.length) return `Second brain: kept ${fresh.map((l) => `${l.file} out of your saved history, because ${l.why}`).join("; ")}. The file itself is still in your notes.`;
@@ -214,6 +217,9 @@ function save(vault, state, extra, what) {
   state.busy = 0;
   return "";
 }
+
+/** No job, no timer. When Claude Code does not say, that is not a no. */
+const nothingRunning = (p) => [p.background_tasks, p.session_crons].every((list) => Array.isArray(list) && !list.length);
 
 /** A turn just ended. Returns what the hook prints, or null. */
 export function turnEnded(p, vault) {
@@ -231,8 +237,8 @@ export function turnEnded(p, vault) {
     state.handoff = "done";
     const w = writeDown(vault, p.transcript_path, id, state, "full", p.last_assistant_message);
     if (w) files.push(w.note);
-    if (!squash(p.last_assistant_message).toLowerCase().includes(`pick up ${state.topic}`)) out.systemMessage = `To carry on, open a new chat and say: pick up ${state.topic}`;
-  } else if (!quiet && !state.handoff && !(p.background_tasks || []).length && !(p.session_crons || []).length) {
+    if (nothingRunning(p) && !squash(p.last_assistant_message).toLowerCase().includes(`pick up ${state.topic}`)) out.systemMessage = `To carry on, open a new chat and say: pick up ${state.topic}`;
+  } else if (!quiet && !state.handoff && nothingRunning(p)) {
     const f = fullness(p.transcript_path, p);
     if (f?.full) {
       const w = writeDown(vault, p.transcript_path, id, state, "full");
@@ -245,8 +251,8 @@ export function turnEnded(p, vault) {
     }
   }
 
-  const said = save(vault, state, files, "saved after a turn");
-  if (said && !quiet) out.systemMessage = [out.systemMessage, said].filter(Boolean).join("\n");
+  const said = save(vault, state, files, "saved after a turn", !quiet);
+  if (said) out.systemMessage = [out.systemMessage, said].filter(Boolean).join("\n");
   putState(id, state);
   return Object.keys(out).length ? out : null;
 }
@@ -347,13 +353,16 @@ export function chatOpened(p, vault) {
  */
 export function catchUp(me, vault) {
   for (const { id, at } of otherChats(me)) {
-    const age = Date.now() - at;
-    if (age > 45 * DAY) fs.rmSync(stateFile(id), { force: true }); // our own bookkeeping, for a chat Claude Code dropped long ago
-    if (age > 7 * DAY) continue;
     const s = getState(id);
-    if (s.closed || !s.file || s.vault !== vault || !fs.existsSync(s.file)) continue;
+    const there = !!s.file && fs.existsSync(s.file);
+    // Our own bookkeeping, kept as long as Claude Code keeps the chat: it is
+    // also what remembers that a chat was already handed off.
+    if (!there && Date.now() - at > 45 * DAY) fs.rmSync(stateFile(id), { force: true });
+    if (s.closed || !there || s.vault !== vault) continue;
+    const age = Date.now() - Math.max(at, fs.statSync(s.file).mtimeMs);
+    if (age > 7 * DAY) continue;
     // Still open in another window? Leave it be. With no way to tell, wait two hours.
-    if (s.pid ? alive(s.pid) && age < DAY / 2 : Date.now() - fs.statSync(s.file).mtimeMs < DAY / 12) continue;
+    if (s.pid ? alive(s.pid) && age < DAY / 2 : age < DAY / 12) continue;
     chatEnded({ session_id: id, transcript_path: s.file }, vault, "cutoff");
   }
 }

@@ -64,8 +64,8 @@ function main() {
 
   // Saving now would finish somebody's half-done merge for them, conflict
   // marks and all.
-  const { dir } = repoOf(vault);
-  const half = halfDone(dir);
+  const { top, dir } = repoOf(vault);
+  const half = halfDone(vault, dir);
   if (half) {
     writeState(vault, { state: "failed", error: `${half} is half finished in your notes folder, so nothing was saved` });
     console.error(`backup: ${half} is half finished, nothing was saved`);
@@ -76,9 +76,10 @@ function main() {
   // GitHub. A chat may be saving its own notes this minute; wait for it.
   const id = identityArgs(vault);
   const done = withLock(dir, 30_000, () => {
-    if (!git(vault, ["status", "--porcelain"])) return { committed: false, left: [] };
-    git(vault, ["add", "-A"]);
-    const left = unstageUnsafe(vault);
+    // "." so that a vault inside a bigger project saves the vault, not the project.
+    if (!git(vault, ["status", "--porcelain", "--", "."])) return { committed: false, left: [] };
+    git(vault, ["add", "-A", "--", "."]);
+    const left = unstageUnsafe(top);
     if (tryGit(vault, ["diff", "--cached", "--quiet"]) !== null) return { committed: false, left };
     git(vault, [...id, "commit", "-q", "-m", `backup ${today()} ${now()}`]);
     return { committed: true, left };

@@ -37,14 +37,17 @@ export function versions(known = json(path.join(HERE, "installed.json"))?.root) 
   if (!known) return [];
   const all = path.dirname(known); // .../cache/ai-builder-class/second-brain
   const plugins = path.resolve(all, "..", "..", "..");
-  const recorded = (json(path.join(plugins, "installed_plugins.json"))?.plugins?.[ID] || []).map((i) => i?.installPath).filter(Boolean);
+  // A copy installed for one project does not speak for the whole machine.
+  const list = (json(path.join(plugins, "installed_plugins.json"))?.plugins?.[ID] || []).filter((i) => i?.installPath);
+  const paths = (mine) => list.filter((i) => (i.scope === "user") === mine).map((i) => i.installPath).sort(byVersion);
+  const recorded = [...paths(true), ...paths(false)];
   let others = [];
   try {
     others = fs.readdirSync(all).filter((n) => /^\d+\.\d+\.\d+$/.test(n)).map((n) => path.join(all, n)).sort(byVersion);
   } catch {
     // the kit runs from a folder of its own, not from Claude Code's plugins
   }
-  return [...new Set([...recorded.sort(byVersion), known, ...others])];
+  return [...new Set([...recorded, known, ...others])];
 }
 
 async function main() {

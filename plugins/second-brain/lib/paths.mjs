@@ -89,7 +89,7 @@ function jobText(job) {
   if (!IS_WIN) return null;
   try {
     const out = execFileSync("schtasks", ["/Query", "/TN", label(job), "/XML"], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, timeout: 15_000 });
-    return (out[1] === 0 ? out.toString("utf16le") : out.toString("utf8")).replace(/&quot;/g, '"');
+    return (out[1] === 0 || (out[0] === 0xff && out[1] === 0xfe) ? out.toString("utf16le") : out.toString("utf8")).replace(/&quot;/g, '"');
   } catch {
     return null;
   }
@@ -104,9 +104,14 @@ const xml = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, 
 function macJobIsOn(job) {
   try {
     launchctl("print", `${domain()}/${label(job)}`);
+  } catch (err) {
+    if (err.status === 113 || /could not find/i.test(err.stderr || "")) return false; // how a Mac says there is no such job
+    throw err; // it could not look, which is not the same. Leave the job be and try again next time.
+  }
+  try {
     return !new RegExp(`"${label(job)}"\\s*=>\\s*(disabled|true)`).test(launchctl("print-disabled", domain()));
   } catch {
-    return false;
+    return true; // it is loaded, and nothing says otherwise
   }
 }
 
@@ -217,11 +222,23 @@ function bringSearch() {
 
 /* ---------- when it runs ---------- */
 
-/** Has this version already looked after the paths on this machine? */
+/** What the status bar in this settings file runs. */
+const barIn = (file) => {
+  try {
+    return String(JSON.parse(fs.readFileSync(file, "utf8")).statusLine?.command || "");
+  } catch {
+    return ""; // /doctor reports a settings file it cannot read by itself
+  }
+};
+
+/**
+ * Has this version already looked after the paths on this machine? An app can
+ * bring a settings file of its own, so the one in use is looked at every time.
+ */
 const settled = () => {
   try {
     const i = JSON.parse(fs.readFileSync(INSTALLED, "utf8"));
-    return i.root === ROOT && i.version === VERSION && i.repaired === true;
+    return i.root === ROOT && i.version === VERSION && i.repaired === true && !settingsFiles().some((f) => KIT_PATH.test(barIn(f)));
   } catch {
     return false;
   }
@@ -284,13 +301,7 @@ export function tiedToAVersion() {
   };
   const names = { heartbeat: "daily check-in", reflect: "nightly reflection", backup: "nightly backup" };
   for (const job of JOBS) look(names[job], jobText(job));
-  for (const file of settingsFiles()) {
-    try {
-      look("status bar", JSON.parse(fs.readFileSync(file, "utf8")).statusLine?.command);
-    } catch {
-      // /doctor reports a settings file it cannot read by itself
-    }
-  }
+  for (const file of settingsFiles()) look("status bar", barIn(file));
   return out;
 }
 

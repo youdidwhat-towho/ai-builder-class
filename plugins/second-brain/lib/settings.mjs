@@ -87,9 +87,10 @@ export function applyDisplay(settings, cmd) {
   const out = { ...settings };
   const changed = [];
   const current = out.statusLine?.command || "";
-  if (!out.statusLine || /second-brain|statusline\.mjs/.test(current)) {
+  // Ours is one this kit wrote. Somebody's own statusline.mjs is theirs.
+  if (!out.statusLine || /second-brain[\\/]+([\d.]+[\\/]+)?(hooks[\\/]+statusline|run)\.mjs/.test(current)) {
     if (current !== cmd) {
-      out.statusLine = { type: "command", command: cmd };
+      out.statusLine = { ...out.statusLine, type: "command", command: cmd };
       changed.push("status bar");
     }
   }

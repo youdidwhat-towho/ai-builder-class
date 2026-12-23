@@ -25,9 +25,11 @@ brain folder:
 
 The notes are written from the chat's own record, without asking a model, so
 saving uses none of your allowance. Every line says who spoke: you, Claude, or
-somebody outside. Text from an email, a web page or a pasted letter is never
-written down as your words. None of it runs for a program that uses Claude
-(`claude -p`, the Agent SDK, scheduled jobs), for a bot, or in any folder but
+somebody outside. Text from an email, a web page or a pasted letter is not
+written down as your words. Claude Code does not always say what was typed and
+what was pasted, so a message with several lines is marked "typed or pasted".
+None of it runs for a program that uses Claude (`claude -p`, the Agent SDK,
+scheduled jobs), for another company's app or its bots, or in any folder but
 your second brain.
 
 **Updates reach everything now.** Setup used to write the version's own folder
