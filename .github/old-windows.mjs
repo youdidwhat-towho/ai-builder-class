@@ -25,6 +25,7 @@ const SHELLS = {
 
 if (process.argv[2] === "inside") {
   const vault = path.join(os.homedir(), "second-brain");
+  fs.mkdirSync(path.join(os.homedir(), ".claude"), { recursive: true }); // Claude Code makes this on a real PC
   console.log("admin rights:", spawnSync("net", ["session"], { encoding: "utf8" }).status === 0 ? "YES" : "no");
   const setup = spawnSync(process.execPath, [path.join(PLUGIN, "lib", "setup.mjs")], { encoding: "utf8", env: { ...process.env, PATH: `${process.argv[3]};${process.env.PATH}`, Path: `${process.argv[3]};${process.env.PATH}` } });
   console.log(one(setup).split(/\r?\n/).filter((l) => /Daily jobs|FAIL|WARN/.test(l)).join("\n"));
