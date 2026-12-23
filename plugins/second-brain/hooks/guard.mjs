@@ -47,7 +47,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
-import { asText, before, insideOf, option, plain, readCommands, rehearses, variables } from "../lib/powershell.mjs";
+import { asText, before, insideOf, leftOut, option, plain, readCommands, rehearses, variables, writesNothing } from "../lib/powershell.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const BASE = path.join(HERE, "guard-patterns.json");
@@ -212,13 +212,18 @@ const WRITES = new Set(
 // These act on the files that come in through the pipe. The other writers take text from it.
 const TAKES_FILES = new Set("remove-item move-item rename-item clear-item set-itemproperty set-acl".split(" "));
 const DOTNET_WRITE = /\[(?:System\.)?IO\.(?:File|FileInfo|FileStream|StreamWriter)\]::(?:WriteAll|AppendAll|AppendText|Create|Open|Move|Copy|Replace|Set|Delete|new)/i;
-const DOTNET_EMPTY = /::WriteAll(?:Text|Lines|Bytes)\([^;\n]{1,400}?,\s*(?:""|''|\$null|\[string\]::Empty|@\(\))\s*[,)]/i;
+// The second thing in the brackets is nothing: WriteAllText("a.md", ""), and not WriteAllText("a.md", $text.Replace("x", ""))
+const DOTNET_EMPTY = /::WriteAll(?:Text|Lines|Bytes)\(\s*(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)|[^,"'()\n]+)\s*,\s*(?:""|''|\$null|\[string\]::Empty|@\(\))\s*[,)]/i;
 // [IO.File]::Delete(...), $file.Delete(), (Get-Item x).Delete()
 const DOTNET_DELETE = /(?:\$(\w+)|(\])|[)\w])(?:::|\.)Delete(?:File|Folder|Directory)?\(([^;\n]{0,400})/gi;
 
 // What "~/.zshrc" and "/etc/" are on a Mac: the file PowerShell runs when it
 // opens, and the folder that says where web addresses go.
 const POWERSHELL_READ_ONLY = ["$PROFILE", "$PROFILE.*", "*_profile.ps1", "*PowerShell/profile.ps1", "C:/Windows/System32/drivers/etc/"];
+
+const LOOKS_UP = /^(?:get-childitem\b|(?:get-item|resolve-path)\b.*[*?])/m;
+const NAMES = /^(?:|get-item|resolve-path|join-path|split-path|write-output|get-date|get-location)$/; // "" is a value: 'a.txt'
+const PICKS = /^(?:where|select|sort)-object$/;
 
 const MANY = "a list of files handed to a delete removes many files silently. Name the files instead, or add -WhatIf to only show them";
 const EMPTIES = "this empties a file. For a new, empty file use New-Item";
@@ -274,22 +279,37 @@ export function checkPowerShell(rawCommand, cfg) {
   // 2. Key files, named anywhere, in any way PowerShell can write a path.
   let hit = commandNames(line, cfg.zeroAccessPaths) || commandNames(read, cfg.zeroAccessPaths);
   const seen = new Set();
+  const kept = new Map(); // each command without what it leaves out: -Exclude '*.lock'
   for (const c of commands) {
-    let leavesOut = false; // after -Exclude or -notlike, ".env*" says what NOT to touch
-    for (const { v, quoted } of c.words) {
+    const out = leftOut(c);
+    const without = (words) => (out.size ? words.filter((w) => !out.has(w)) : words);
+    kept.set(c, { ...c, words: without(c.words), args: without(c.args) });
+    for (const w of c.words) {
       if (hit) break;
-      if (!quoted && /^-[a-z]/i.test(v)) leavesOut = /^-(?:exc\w*|[ic]?not\w+|[ic]?ne|[ic]?replace|[ic]?split)$/i.test(v);
-      const file = /^(?:[a-z]:|[/~$])/i.test(v) ? v : `./${v}`;
+      const file = /^(?:[a-z]:|[/~$])/i.test(w.v) ? w.v : `./${w.v}`;
       if (seen.has(file)) continue;
-      const star = !leavesOut && /\/\.\w[^/]*\*[^/]*$/.test(file);
-      if (!leavesOut) seen.add(file);
+      // ".*" is every hidden file when it is read, and often just a pattern elsewhere
+      const star = !out.has(w) && (c.name === "get-content" ? /\/\.[^/]*\*[^/]*$/ : /\/\.\w[^/]*\*[^/]*$/).test(file);
+      if (!out.has(w)) seen.add(file);
       hit = pathHits(file, cfg.zeroAccessPaths) || (star && globReaches(file, cfg.zeroAccessPaths));
     }
   }
   if (hit) return block(`Access to protected path blocked: ${hit}`);
 
   // 3. What each command deletes or changes.
-  const text = (c) => asText([c, ...insideOf(c, commands)]);
+  const text = (c) => asText([c, ...insideOf(c, commands)].map((x) => kept.get(x)));
+  /** The same for a whole pipeline, without the parts that only pick or sort: they add no files. */
+  const files = (stages) => {
+    const all = stages.flatMap((c) => [c, ...insideOf(c, commands)]);
+    const picks = new Set(all.filter((c) => PICKS.test(c.name)).flatMap((c) => [c, ...insideOf(c, commands)]));
+    return all.filter((c) => !picks.has(c)).map((c) => kept.get(c));
+  };
+  const next = new Map(commands.filter((c) => c.from >= 0).map((c) => [commands[c.from], c]));
+  const onward = (c) => {
+    const all = [];
+    for (let x = c; x; x = next.get(x)) all.push(x);
+    return all;
+  };
   const setters = (name) => commands.filter((c) => c.sets === name);
   const moves = commands.filter((c) => /^(?:set|push)-location$/.test(c.name)).map(text);
   /** All that a piece of a line can point at: itself, what its variables were given, the folder it runs in. */
@@ -300,7 +320,7 @@ export function checkPowerShell(rawCommand, cfg) {
       const name = todo.pop();
       if (done.has(name)) continue;
       done.add(name);
-      const given = setters(name).map(text);
+      const given = setters(name).map((c) => asText(files(onward(c))));
       if (!given.length) return `${all.join("\n")}\n${read}`; // the line does not say, so take all of it, as in Bash
       all.push(...given);
       todo.push(...given.flatMap(variables));
@@ -309,18 +329,38 @@ export function checkPowerShell(rawCommand, cfg) {
   };
   // Variables that hold a list of files, "$_" first.
   const lists = new Set(["_", "psitem", "input"]);
-  const isList = (t) => /^(?:get-childitem\b|(?:get-item|resolve-path)\b.*[*?])/m.test(t) || variables(t).some((v) => lists.has(v));
+  const isList = (t) => LOOKS_UP.test(t) || variables(t).some((v) => lists.has(v));
   for (let n = 0; n !== lists.size; ) {
     n = lists.size;
-    for (const c of commands) if (c.sets && isList(text(c))) lists.add(c.sets);
+    for (const c of commands) if (c.sets && !lists.has(c.sets) && (isList(asText(files([c]))) || LOOKS_UP.test(asText(files(onward(c)))))) lists.add(c.sets);
   }
-  /** Through the pipe comes a list, unless it is files somebody named: 'a.txt' | ri, Get-Item a.txt | ri. */
-  const givenList = (c) => {
-    const givers = before(c, commands);
-    const all = givers.map(text).join("\n");
-    return !givers.length || !givers.every((g) => /^(?:|get-item|resolve-path|write-output)$/.test(g.name)) || isList(all) || /[*?]/.test(all) || variables(all).some((v) => !setters(v).length);
+  /** Is this files somebody named? 'a.txt', Get-Item a.txt, or a variable that was given just that. */
+  const named = (stages, known = new Set()) => {
+    const all = files(stages);
+    const t = asText(all);
+    return (
+      all.length > 0 &&
+      all.every((c) => NAMES.test(c.name)) &&
+      !/[*?]/.test(t) &&
+      variables(t).every((v) => {
+        if (lists.has(v)) return false;
+        if (known.has(v)) return true;
+        known.add(v);
+        const given = setters(v);
+        return given.length > 0 && given.every((c) => named(onward(c), known));
+      })
+    );
   };
-  const withGiven = (c) => [text(c), ...before(c, commands).map(text)].join("\n");
+  // Through the pipe comes a list, unless it is files somebody named.
+  const givenList = (c) => !named(before(c, commands));
+  const withGiven = (c) => asText(files([c, ...before(c, commands)]));
+  const THIS_ONE = /\$(?:_|psitem)(?!\w)/gi;
+  /** The files behind "$_" when the loop around a command goes over named ones, else null. */
+  const behind = (c) => {
+    if (text(c).search(THIS_ONE) < 0) return null;
+    const loop = commands.find((f) => f.name === "foreach-object" && f.piped && insideOf(f, commands).includes(c));
+    return loop && !givenList(loop) ? asText(files(before(loop, commands))) : null;
+  };
 
   const deletes = [];
   const changes = [];
@@ -330,20 +370,25 @@ export function checkPowerShell(rawCommand, cfg) {
     if (ERASES_A_DRIVE.has(c.name) || (c.name === "format" && says(/^[a-z]:\/?$/i))) return block(`${c.name} wipes a drive`);
     if (/^sdelete(?:64)?$/.test(c.name)) return block("sdelete destroys file contents permanently");
     if (c.name === "clear-content") return block(EMPTIES);
-    if (c.name === "set-content" && c.args.some((w) => (w.quoted ? w.v === "" : /^(?:-\w+:)?\$null$/i.test(w.v)))) return block(EMPTIES);
-    if (c.name === "foreach-object" && c.piped && says(/^Delete$/i) && givenList(c)) return block(MANY);
+    if (c.name === "set-content" && writesNothing(c)) return block(EMPTIES);
+    if (c.name === "foreach-object" && c.piped && says(/^Delete$/i)) {
+      deletes.push({ from: withGiven(c), many: givenList(c), targets: [] });
+      changes.push(withGiven(c));
+    }
     if (c.name === "remove-item") {
       if (says(/^\/+s$/i)) return block("del /s and rd /s delete everything in a folder, all the way down");
+      const these = behind(c);
+      const from = these === null ? withGiven(c) : `${text(c).replace(THIS_ONE, "")}\n${these}`;
       deletes.push({
-        from: withGiven(c),
-        many: c.piped ? givenList(c) : isList(text(c)),
+        from,
+        many: c.piped ? givenList(c) : isList(these === null ? asText(files([c])) : from),
         // "@how" hands over options from elsewhere, and "-rf" is a habit from Bash
         folders: option(c, "recurse") || says(/^(?:@\w|-rf$|-fr$)/i),
         force: option(c, "force"),
         targets: [c, ...before(c, commands)].flatMap((x) => x.words.map((w) => (w.quoted ? w.v : w.v.replace(/^-\w+:?/, "")))),
       });
     }
-    if (c.name === "git" && /^rm$/i.test(c.args[0]?.v)) deletes.push({ from: text(c), targets: [] });
+    if (c.name === "git" && /^rm$/i.test(c.args[0]?.v)) deletes.push({ from: text(c), folders: says(/^(?:-[a-z]*[rf][a-z]*|--force)$/i) && !says(/^--cached$/), targets: [] });
     if (WRITES.has(c.name) && (c.name !== "attrib" || says(/^[+-][rahs]$/i))) changes.push(TAKES_FILES.has(c.name) ? withGiven(c) : text(c));
     if (c.writesTo.length) changes.push(c.writesTo.join(" "));
   }
