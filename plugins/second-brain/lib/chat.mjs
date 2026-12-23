@@ -165,7 +165,7 @@ export function writes(b) {
 }
 
 /** Commands that only look. A chat that reads a note did not write it. */
-const LOOKS = /^(sed (?!.*\s-\w*i)|awk|cat|ls|head|tail|grep|rg|find|wc|stat|file|diff|cmp|echo|printf|cd|pwd|sort|uniq|cut|tr|jq|which|test|true|less|more|tree|du|date|sleep|open|git (status|diff|log|show|blame)|Get-\w+|Select-String|Test-Path)\b/;
+const LOOKS = /^(sed(?!.*\s-\w*i)|awk|cat|ls|head|tail|grep|rg|find|wc|stat|file|diff|cmp|echo|printf|cd|pwd|sort|uniq|cut|tr|jq|which|test|true|less|more|tree|du|date|sleep|open|git (status|diff|log|show|blame)|Get-\w+|Select-String|Test-Path)\b/;
 const onlyLooks = (cmd) => {
   const plain = cmd.replace(/\d?>\s*(&\d|\/dev\/null)/g, "");
   return !/>|\btee\b|-delete\b|-exec\b|\$\(|`/.test(plain) && plain.split(/\|\||&&|[;|\n]/).every((part) => !part.trim() || LOOKS.test(part.trim()));

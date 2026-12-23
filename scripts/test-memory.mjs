@@ -202,7 +202,7 @@ group("saving", async () => {
     w.put("projects/by-hand.md", "half a thought\n");
     const c = chatIn(w);
     c.says("what does my page say?");
-    c.does("Bash", { command: "cat projects/by-hand.md | head -5 2>/dev/null && ls projects/by-hand.md" });
+    c.does("Bash", { command: "cat projects/by-hand.md | head -5 2>/dev/null && ls projects/by-hand.md && sed -n 1p projects/by-hand.md" });
     c.does("Read", { file_path: path.join(w.vault, "projects", "by-hand.md") });
     c.claude("Half a thought.");
     c.turn();
@@ -250,12 +250,14 @@ group("saving", async () => {
     c.writes("projects/setup.md", `${"API_KEY"}=madeUpValue222333\n`);
     c.writes("reference/token.txt", "x\n");
     c.writes("projects/door.md", "password: red-fox-forest\n");
-    c.writes("projects/alarm.md", "passcode: 12345678\n");
-    const fine = ["password: ask Ann", "The password is in 1Password", "the secret is patience", "token of thanks, 12 boxes", "Passwords change on 2026-12-24", "API key: see the shop", "the password is case-sensitive", "password: required"];
+    c.writes("projects/alarm.md", "passcode: 1234\n");
+    c.writes("projects/shop.md", "login sam\npassword: sunflowers\n");
+    c.writes("projects/bank.md", 'password: "blue river forest"\n');
+    const fine = ["password: ask Ann", "The password is in 1Password", "the secret is patience", "token of thanks, 12 boxes", "Passwords change on 2026-12-24", "API key: see the shop", "the password is case-sensitive", "password: required", "Password: sunflowers were a bad idea", "Passcode: at the front desk"];
     fine.forEach((t, i) => c.writes(`projects/fine-${i}.md`, `${t}\n`));
     c.claude("Done.");
     const said = c.turn()?.systemMessage || "";
-    for (const no of ["projects/wifi.md", "projects/setup.md", "reference/token.txt", "projects/door.md", "projects/alarm.md"]) assert(!w.inHistory(no) && said.includes(no), `${no}: ${said}`);
+    for (const no of ["projects/wifi.md", "projects/setup.md", "reference/token.txt", "projects/door.md", "projects/alarm.md", "projects/shop.md", "projects/bank.md"]) assert(!w.inHistory(no) && said.includes(no), `${no}: ${said}`);
     fine.forEach((t, i) => assert(w.inHistory(`projects/fine-${i}.md`), `held back for nothing: ${t}`));
     assert(!/river|orange/.test(hideKeys('My passphrase is "purple river orange earth", ok')) && !/river|orange/.test(hideKeys("pass phrase: purple river orange earth")), "a passphrase shows");
   });
@@ -331,9 +333,11 @@ group("saving", async () => {
     git("add", "staged.md");
     fs.writeFileSync(path.join(top, "vault", "passwords.md"), "x\n");
     fs.writeFileSync(path.join(top, "vault", "note.md"), "x\n");
+    fs.writeFileSync(path.join(top, "vault", "n[1].md"), "x\n");
+    fs.writeFileSync(path.join(top, "vault", "n1.md"), "password: tiger-lily-9\n");
     w.run(BACKUP, [path.join(top, "vault")]);
     const saved = git("ls-tree", "-r", "--name-only", "HEAD");
-    assert(/vault\/note.md/.test(saved) && !/private.md|passwords.md|staged.md/.test(saved), saved);
+    assert(/vault\/note.md/.test(saved) && saved.includes("vault/n[1].md") && !/private.md|passwords.md|staged.md|n1.md/.test(saved), saved);
   });
 
   await test("an old lock that cannot be removed does not hang the chat", async (w) => {
@@ -1178,6 +1182,16 @@ group("update", async () => {
     assert(await until(() => /run\.mjs/.test(fs.readFileSync(path.join(own, "settings.json"), "utf8"))), "it still names the old version");
   });
 
+  await test("running setup again does not bring the first interview back", async (w) => {
+    const setup = fs.readFileSync(path.join(PLUGIN, "lib", "setup.mjs"), "utf8");
+    const copyTree = new Function("fs", "path", `${setup.match(/function copyTree[\s\S]*?\n}\n/)[0]}; return copyTree;`)(fs, path);
+    fs.rmSync(path.join(w.vault, "BOOTSTRAP.md"));
+    fs.rmSync(path.join(w.vault, "archive"), { recursive: true });
+    copyTree(path.join(PLUGIN, "vault-template"), w.vault, "BOOTSTRAP.md");
+    assert(!w.has("BOOTSTRAP.md") && w.has("archive/README.md"), "it is back, or the rest is not");
+    assert(/inUse \? "BOOTSTRAP.md" : ""/.test(setup), "setup does not ask whether the vault is in use");
+  });
+
   await test("setup leaves somebody's own statusline.mjs alone, and keeps the extras on the kit's", async () => {
     const { applyDisplay } = await import(pathToFileURL(path.join(PLUGIN, "lib", "settings.mjs")).href);
     const theirs = { type: "command", command: "node ~/custom/statusline.mjs", padding: 5 };
@@ -1347,6 +1361,23 @@ group("update", async () => {
       open(w, root, env);
       assert(await until(() => fs.existsSync(path.join(w.home, "on", "com.secondbrain.backup"))), "the backup stays off for good");
       assert(args(w, "backup")[2] === "backup", JSON.stringify(args(w, "backup")));
+    });
+
+    await test("Mac: a job that is running while it is moved ends up on the new path, now or the next time", async (w) => {
+      const old = install(w, "3.9.0");
+      make(w, old, "backup");
+      const root = install(w, NOW);
+      const bin = path.join(stub(w), "launchctl");
+      const real = fs.readFileSync(bin, "utf8").replace(/bootstrap\)/, 'bootstrap) [ -f "$D/$(basename "$3" .plist)" ] && exit 37;'); // a Mac refuses to load what is loaded
+      const env = { PATH: `${stub(w)}${path.delimiter}${w.env.PATH}` };
+      const on = path.join(w.home, "on", "com.secondbrain.backup");
+      fs.writeFileSync(bin, real.replace(/bootout\)/, "bootout) exit 36;")); // it will not go this time
+      w.run(path.join(root, "lib", "paths.mjs"), ["repair"], {}, env);
+      assert(fs.existsSync(on) && /3\.9\.0/.test(fs.readFileSync(plist(w, "backup"), "utf8")), "the job is not as it was");
+      fs.writeFileSync(bin, real);
+      open(w, root, env);
+      assert(await until(() => fs.existsSync(on) && fs.readFileSync(on, "utf8").includes("run.mjs")), "it is stuck on the old version for good");
+      assert(await repaired(w), "it never settles");
     });
 
     await test("Mac: a job whose Node is gone gets the one in use", async (w) => {

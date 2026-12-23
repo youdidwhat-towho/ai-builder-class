@@ -45,6 +45,8 @@ Also fixed:
 - The nightly backup leaves out keys, key files and files GitHub would refuse
   (one of those used to stop the whole push). `/doctor` names what was left
   out. It also no longer finishes a half-done merge by itself.
+- Running `/setup` again no longer brings the first interview back into a second
+  brain that is already in use.
 - **On Windows the nightly jobs start now.** Setup stored their paths with stray
   marks around them that Windows could not read, so the check-in, the reflection
   and the backup never ran there. Existing ones are put right by the same move.

@@ -83,7 +83,7 @@ function main() {
     if (tryGit(vault, ["diff", "--cached", "--quiet"]) !== null) return { committed: false, left };
     const only = ours ? null : git(vault, ["diff", "--cached", "--name-only", "--no-renames", "--relative", "-z"], { raw: true });
     // Inside a bigger project, name the vault's files, so nothing else staged there goes along.
-    git(vault, [...id, "commit", "-q", "-m", `backup ${today()} ${now()}`, ...(only ? ["--pathspec-from-file=-", "--pathspec-file-nul"] : [])], only ? { input: only } : {});
+    git(vault, ["--literal-pathspecs", ...id, "commit", "-q", "-m", `backup ${today()} ${now()}`, ...(only ? ["--pathspec-from-file=-", "--pathspec-file-nul"] : [])], only ? { input: only } : {});
     return { committed: true, left };
   });
   if (!done) throw new Error("something else kept the history locked");

@@ -237,7 +237,9 @@ const KEYS = [
   // Spelled out in a note: "password: tiger-lily-9". The value has to look like
   // one, with letters and a digit in it, or "password: ask Ann" would count.
   /\b[\w-]*(?:password|passwd|passcode|secret|api[_ -]?key|token)['"]?\s*(?:is|:|=)\s*['"`]?(?!1password)(?=[^\s'"`]*\d)(?=[^\s'"`]*[a-z])[^\s'"`,;]{8,}/i,
-  /\b(?:password|passwd|passcode)['"]?\s*(?:(?:is|:|=)\s*['"`]?\d{6,}|[:=]\s*['"`]?(?=[^\s'"`]*[a-z])[^\s'"`,;]*[^\s'"`,;.a-z][^\s'"`,;]*[a-z][^\s'"`,;]*(?<=[^\s'"`,;]{6,}))(?=$|[\s'"`,;.])/im,
+  /\b(?:password|passwd|passcode)['"]?\s*(?:(?:is|:|=)\s*['"`]?\d{4,}|[:=]\s*['"`]?(?=[^\s'"`]*[a-z])[^\s'"`,;]*[^\s'"`,;.a-z][^\s'"`,;]*[a-z][^\s'"`,;]*(?<=[^\s'"`,;]{6,}))(?=$|[\s'"`,;.])/im,
+  // In quotes, or one plain word that is all there is: "password: sunflowers".
+  /\b(?:password|passwd|passcode)['"]?\s*[:=]\s*(?:"[^"\n]{4,}"|'[^'\n]{4,}'|(?!(?:required|optional|unknown|changed|change|expired|forgotten|hidden|redacted|missing|pending|needed|reset|lastpass|bitwarden|keychain|dashlane)\b)[a-z]{6,}[ \t]*$)/im,
 ];
 
 const ALL_KEYS = new RegExp(KEYS.map((k) => `(?:${k.source})`).join("|"), "gi");

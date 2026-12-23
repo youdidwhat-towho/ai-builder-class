@@ -119,6 +119,32 @@ function macJobIsOn(job) {
   }
 }
 
+const macJobIsLoaded = (job) => {
+  try {
+    launchctl("print", `${domain()}/${label(job)}`);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Have the Mac read the job's file again. A job that is running this minute
+ * can take a moment to go, or say it failed while it goes, so what counts is
+ * whether the new one loads.
+ */
+function reloadMacJob(job) {
+  fs.writeFileSync(owed(job), "");
+  if (macJobIsLoaded(job)) {
+    try {
+      launchctl("bootout", `${domain()}/${label(job)}`);
+    } catch {
+      // loadMacJob keeps trying until it is gone
+    }
+  }
+  loadMacJob(job);
+}
+
 function loadMacJob(job) {
   for (let i = 0; ; i++) {
     try {
@@ -134,11 +160,15 @@ function loadMacJob(job) {
 
 /** Move one job. Returns true when it changed something. */
 function moveJob(job) {
-  const text = jobText(job);
+  let text = jobText(job);
+  if (text === null && IS_WIN) {
+    pause(1000); // Windows says the same for "no such job" and "ask me later", so ask twice
+    text = jobText(job);
+  }
   const hit = text?.match(KIT_PATH);
   if (!hit) {
     if (!text || !fs.existsSync(owed(job))) return false;
-    loadMacJob(job);
+    reloadMacJob(job);
     return true;
   }
   if (IS_MAC) {
@@ -151,14 +181,11 @@ function moveJob(job) {
     replace(plist(job), next);
     if (!on) return true; // the new path waits in the file for the day it is switched back on
     try {
-      if (!fs.existsSync(owed(job))) {
-        fs.writeFileSync(owed(job), "");
-        launchctl("bootout", `${domain()}/${label(job)}`);
-      }
-      loadMacJob(job);
+      reloadMacJob(job);
     } catch (err) {
       replace(plist(job), text); // the job as it was beats no job
-      loadMacJob(job);
+      if (macJobIsLoaded(job)) fs.rmSync(owed(job), { force: true }); // it never went away. All of this again next time.
+      else loadMacJob(job);
       throw err;
     }
     return true;
