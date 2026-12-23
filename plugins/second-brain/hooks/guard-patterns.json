@@ -1,5 +1,5 @@
 {
-  "_about": "Damage-control patterns for guard.mjs. Three tiers: a bash pattern with ask=true prompts, one without blocks. Paths in zeroAccess can never be read, edited, written or named in a command. readOnly paths can be read but not changed. noDelete paths can be changed but not removed. Add your own in ~/.claude/second-brain-guard.json using the same keys; they are merged on top.",
+  "_about": "Damage-control patterns for guard.mjs. Three tiers: a bash pattern with ask=true prompts, one without blocks. A pattern counts in Bash and in PowerShell, unless it says shell: Bash or shell: PowerShell. What PowerShell has its own words for (Remove-Item and its short names, Clear-Content, Format-Volume) is in guard.mjs. Paths in zeroAccess can never be read, edited, written or named in a command. readOnly paths can be read but not changed. noDelete paths can be changed but not removed. Add your own in ~/.claude/second-brain-guard.json using the same keys; they are merged on top.",
 
   "bashToolPatterns": [
     { "pattern": "\\brm\\s+(-[^\\s]*)*-[rRf]", "reason": "rm with recursive or force flags can delete whole folders", "ask": true },
@@ -13,9 +13,9 @@
     { "pattern": ">\\s*/dev/sd[a-z]", "reason": "writing straight to a disk device" },
     { "pattern": "\\bmkfs\\b", "reason": "mkfs erases a whole drive" },
     { "pattern": "\\bdiskutil\\s+(erase|reformat|partition)", "reason": "diskutil erase or partition wipes a drive" },
-    { "pattern": "\\bformat\\s+[a-z]:", "reason": "Windows format wipes a drive" },
+    { "pattern": "\\bformat\\s+[a-z]:", "reason": "Windows format wipes a drive", "shell": "Bash" },
     { "pattern": "\\b(rd|rmdir)\\s+/s\\b", "reason": "Windows recursive folder delete" },
-    { "pattern": "\\bRemove-Item\\b.*-Recurse\\b", "reason": "PowerShell recursive delete", "ask": true },
+    { "pattern": "\\bRemove-Item\\b.*-Recurse\\b", "reason": "PowerShell recursive delete", "ask": true, "shell": "Bash" },
 
     { "pattern": "\\bgit\\s+push\\b.*--force\\b", "reason": "force push can overwrite remote history" },
     { "pattern": "\\bgit\\s+push\\b.*\\s-f\\b", "reason": "force push shorthand, same danger" },

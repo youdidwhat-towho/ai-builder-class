@@ -1,5 +1,28 @@
 # Changes
 
+## 3.10.1 (2026-12-22)
+
+The safety guard now works in PowerShell. Update with "update my class
+skills", then quit Claude fully and open it again.
+
+- **On Windows, Claude's first shell is PowerShell, and the guard never looked
+  there.** On a PC without Git for Windows it did not look at commands at all.
+  Everything it stops in the other shell it now stops in PowerShell too, in
+  PowerShell's own words: `Remove-Item` and its short names (`ri`, `rm`, `del`,
+  `rd`, `erase`), options cut short (`-r`, `-fo`), a list of files handed to a
+  delete, `Clear-Content`, `Format-Volume`, `cmd /c`, a command inside another
+  shell, and the .NET way of saying the same. Key files, lock files, your
+  PowerShell startup file and the hosts file are covered however the path is
+  written. Your own patterns in `~/.claude/second-brain-guard.json` count there
+  as well.
+- **`-WhatIf` passes,** because it only shows what a delete would do.
+- **A plain file search passes.** Looking for `daily/*` or `projects/**` was
+  refused, because a star "could match" a key file. A search that aims at one,
+  or starts above a key folder, is still refused.
+- `/doctor` tries the guard in PowerShell too on Windows.
+
+On a Mac and on Linux only the file search changes.
+
 ## 3.10.0 (2026-12-22)
 
 A chat can end any way it likes now, and what mattered is still there. Update

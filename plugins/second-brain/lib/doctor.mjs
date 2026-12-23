@@ -117,9 +117,16 @@ function checkGuard() {
     bad("Damage control", "guard.mjs is missing from the plugin", `Run:  ${REINSTALL}`);
     return;
   }
-  const probe = JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "cat .env" } });
-  const r = spawnSync(process.execPath, [guard], { input: probe, encoding: "utf8" });
-  if (r.status === 2 && /BLOCKED/.test(r.stderr || "")) {
+  const probe = (tool_name, command) =>
+    spawnSync(process.execPath, [guard], { input: JSON.stringify({ hook_event_name: "PreToolUse", tool_name, tool_input: { command } }), encoding: "utf8" });
+  let r = probe("Bash", "cat .env");
+  let refused = r.status === 2 && /BLOCKED/.test(r.stderr || "");
+  // On Windows the shell Claude reaches for first is PowerShell.
+  if (refused && IS_WIN) {
+    r = probe("PowerShell", "Get-Content .env");
+    refused = r.status === 0 && /"deny".*BLOCKED/.test(r.stdout || "");
+  }
+  if (refused) {
     const own = path.join(os.homedir(), ".claude", "second-brain-guard.json");
     ok("Damage control", fs.existsSync(own) ? "on, with your own patterns merged in" : "on: blocks deletes, secrets and shell files before they happen");
   } else {

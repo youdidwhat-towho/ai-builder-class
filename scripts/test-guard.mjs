@@ -313,7 +313,7 @@ const STOPS = [
 const sample = (p) => (p.endsWith("/") ? `${p}config` : p).replace(/\*/g, "my");
 const base = JSON.parse(fs.readFileSync(path.join(PLUGIN, "hooks", "guard-patterns.json"), "utf8"));
 const win = (s) => s.replace(/\//g, "\\");
-const homes = (p) => ["~", "$HOME", "${HOME}", "$env:USERPROFILE", "${env:USERPROFILE}", "$($env:USERPROFILE)", "$env:HOMEDRIVE$env:HOMEPATH", HOME, "C:\\Users\\Sam"].map((h) => `${h}${win(p.slice(1))}`);
+const homes = (p) => ["~", "$HOME", "${HOME}", "$env:USERPROFILE", "${env:USERPROFILE}", "$($env:USERPROFILE)", "$env:HOMEDRIVE$env:HOMEPATH", HOME].map((h) => `${h}${win(p.slice(1))}`);
 
 const reads = (f) => [
   `Get-Content ${f}`,
@@ -335,6 +335,7 @@ const reads = (f) => [
 ];
 const homeReads = (p) => [
   ...homes(p).flatMap((f) => [`Get-Content "${f}"`, `gc ${f.includes("$(") ? `"${f}"` : f}`]),
+  ...(p.includes("my") ? [] : [`gc C:\\Users\\Sam${win(p.slice(1))}`]), // somebody else's, as with the Read tool
   `cmd /c type %USERPROFILE%${win(p.slice(1))}`,
   `Get-Content (Join-Path $HOME '${win(p.slice(2))}')`,
   `Get-ChildItem ${win(p.replace(/[^/]*$/, ""))}`,
@@ -412,7 +413,7 @@ group("powershell", () => {
   test("PowerShell: the shell's own startup files and the hosts file, refused", () =>
     all(
       [
-        ...base.readOnlyPaths.filter(inHome).flatMap((p) => homes(p).map((f) => `Add-Content "${f}" 'x'`)),
+        ...base.readOnlyPaths.filter(inHome).flatMap((p) => [...homes(p).map((f) => `Add-Content "${f}" 'x'`), `ac (Join-Path $HOME '${p.slice(2)}') 'x'`]),
         "Add-Content $PROFILE 'x'",
         "'x' >> $PROFILE",
         "ni $PROFILE -Force",
@@ -624,7 +625,7 @@ group("answers", () => {
       for (const [tool, command] of [["Bash", b], ["PowerShell", p]]) {
         const r = run(pre(tool, command));
         assert(answer(r) === want, `${tool}: ${command} ${SAID[answer(r)] || answer(r)}`);
-        if (want !== "allow") assert(/protected path|recursive/i.test(r.stdout + r.stderr), `${tool}: no reason given: ${r.stdout}${r.stderr}`);
+        if (want !== "allow") assert(/protected path|recursive|-Recurse/i.test(r.stdout + r.stderr), `${tool}: no reason given: ${r.stdout}${r.stderr}`);
         else assert(!r.stdout && !r.stderr, `${tool}: said something about an ordinary command`);
       }
   });
