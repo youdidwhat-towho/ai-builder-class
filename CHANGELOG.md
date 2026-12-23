@@ -43,6 +43,9 @@ Also fixed:
 - The nightly backup leaves out keys, key files and files GitHub would refuse
   (one of those used to stop the whole push). `/doctor` names what was left
   out. It also no longer finishes a half-done merge by itself.
+- **On Windows the nightly jobs start now.** Setup stored their paths with stray
+  marks around them that Windows could not read, so the check-in, the reflection
+  and the backup never ran there. Existing ones are put right by the same move.
 - `/doctor` said search was OK when its engine was missing. It says so now.
 - "You said you'd do today" never showed in the greeting, because it looked for
   a heading the kit does not write.

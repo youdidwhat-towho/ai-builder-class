@@ -81,6 +81,13 @@ export function personOpenedIt(file) {
  *   MACHINE  Claude Code itself: a notice, a scheduled job
  */
 export function speakers(entry) {
+  if (entry.type === "attachment" && entry.attachment?.type === "queued_command") {
+    // Typed while Claude was still working. The record keeps those apart. One
+    // that does not say a person sent it counts as somebody else's.
+    const { prompt, commandMode, origin } = entry.attachment;
+    if (commandMode !== "prompt") return [];
+    entry = { ...entry, type: "user", origin: origin || { kind: "peer" }, message: { content: prompt } };
+  }
   if (entry.type !== "user" || entry.isMeta || entry.isSidechain) return [];
   const content = entry.message?.content;
   const blocks = typeof content === "string" ? [{ type: "text", text: content }] : Array.isArray(content) ? content : [];
@@ -148,14 +155,23 @@ export function writes(b) {
   return out.filter((f) => !/^\/dev\/|^\/(private\/)?tmp\//.test(f));
 }
 
+/** Commands that only look. A chat that reads a note did not write it. */
+const LOOKS = /^(cat|ls|head|tail|grep|rg|find|wc|stat|file|diff|cmp|echo|printf|cd|pwd|sort|uniq|cut|tr|jq|which|test|true|less|more|tree|du|date|sleep|open|git (status|diff|log|show|blame)|Get-\w+|Select-String|Test-Path)\b/;
+const onlyLooks = (cmd) => {
+  const plain = cmd.replace(/\d?>\s*(&\d|\/dev\/null)/g, "");
+  return !/>|\btee\b|-delete\b|-exec\b|\$\(|`/.test(plain) && plain.split(/\|\||&&|[;|\n]/).every((part) => !part.trim() || LOOKS.test(part.trim()));
+};
+
 /**
- * Every file a step names. Wider than writes() on purpose: the save after a
- * turn asks git which of these really changed, so naming too many costs
- * nothing and missing one leaves a note unsaved until the night.
+ * Every file a step that may have written something names. Wider than
+ * writes() on purpose: the save after a turn asks git which of these really
+ * changed, so naming one too many costs nothing, and missing one leaves a note
+ * unsaved until the night.
  */
 function names(b) {
   if (!/^(Bash|PowerShell)$/.test(b.name)) return writes(b);
   const cmd = String(b.input?.command || "").slice(0, 200_000);
+  if (onlyLooks(cmd)) return [];
   const out = [];
   for (const m of cmd.matchAll(/"([^"\n]{1,300}\.\w{1,8})"|'([^'\n]{1,300}\.\w{1,8})'|([^\s"'`|;&<>()=,]{1,300}\.\w{1,8})/g)) out.push(m[1] || m[2] || m[3]);
   return out;
@@ -221,9 +237,9 @@ export function readChat(file) {
       if (t?.type === "custom-title" && t.customTitle) chat.named = squash(t.customTitle);
       if (t?.type === "ai-title" && t.aiTitle) chat.title = squash(t.aiTitle);
     }
-    if (!line.includes('"type":"user"') && !line.includes('"type":"assistant"')) continue;
+    if (!line.includes('"type":"user"') && !line.includes('"type":"assistant"') && !line.includes('"queued_command"')) continue;
     const e = parse(line); // the last line of a cut-off chat can be half written
-    if (!e || (e.type !== "user" && e.type !== "assistant") || e.isSidechain) continue;
+    if (!e || !/^(user|assistant|attachment)$/.test(e.type) || e.isSidechain) continue;
     chat.read++;
     if (e.cwd && !chat.cwd) chat.cwd = e.cwd;
     const at = Date.parse(e.timestamp) || 0;

@@ -67,9 +67,11 @@ export function scheduleDaily({ label, scriptPath, args = [], hour, minute }) {
 
 function scheduleWindows({ label, scriptPath, args, hour, minute }) {
   const nodeExe = process.execPath;
-  // schtasks takes the whole command as one /TR value. Inner quotes get
-  // doubled, which is cmd.exe's only quoting mechanism.
-  const tr = [`\\"${nodeExe}\\" \\"${scriptPath}\\"`, ...args].join(" ");
+  // schtasks takes the whole command as one /TR value, with plain quotes in
+  // it. Node already escapes them for the command line. Escaping them here as
+  // well stored a stray \" on both sides of each path, and Windows then could
+  // not find the program: until 3.10.0 no nightly job ever started there.
+  const tr = [`"${nodeExe}" "${scriptPath}"`, ...args].join(" ");
   const time = `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
 
   execFileSync(

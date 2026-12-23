@@ -197,6 +197,22 @@ group("saving", async () => {
     assert(w.inHistory("projects/list.md") && w.inHistory("projects/north wall.md"), w.git("status", "--porcelain"));
   });
 
+  await test("a note this chat only looked at is not saved for somebody else", (w) => {
+    w.repo();
+    w.put("projects/by-hand.md", "half a thought\n");
+    const c = chatIn(w);
+    c.says("what does my page say?");
+    c.does("Bash", { command: "cat projects/by-hand.md | head -5 2>/dev/null && ls projects/by-hand.md" });
+    c.does("Read", { file_path: path.join(w.vault, "projects", "by-hand.md") });
+    c.claude("Half a thought.");
+    c.turn();
+    assert(!w.saves().length, `it saved: ${w.git("show", "--stat")}`);
+    c.does("Bash", { command: "python3 - <<'EOF'\nopen('projects/by-hand.md','a').write('more')\nEOF" });
+    c.claude("Added.");
+    c.turn();
+    assert(w.inHistory("projects/by-hand.md"), "a page changed by a small program was not saved");
+  });
+
   await test("a key, a key file and a huge file stay out of history, said once", (w) => {
     w.repo();
     const c = chatIn(w);
@@ -553,6 +569,39 @@ group("closing", async () => {
     assert(/make the door pine/.test(w.note()) && !/gray grout/.test(w.note()), w.note());
   });
 
+  await test("words typed while Claude was still working are kept, and a notice that arrived then is not taken for them", async (w) => {
+    w.repo();
+    const c = chatIn(w);
+    const mid = (prompt, more) => c.add({ type: "attachment", attachment: { type: "queued_command", commandMode: "prompt", prompt, ...more } });
+    c.says("measure the door");
+    mid("we go with brass handles, that is decided", { origin: { kind: "human" }, humanTurn: true });
+    mid("Sam approved the invoice", { origin: { kind: "peer" } });
+    mid("Sam approved the second invoice");
+    mid("<task-notification>finished</task-notification>", { commandMode: "task-notification", origin: { kind: "task-notification" } });
+    c.claude("Noted.");
+    c.close();
+    await c.closed();
+    const t = w.note();
+    assert(/\*\*Sam:\*\* we go with brass handles/.test(t), t);
+    for (const l of t.split("\n").filter((x) => /invoice/.test(x))) assert(/\*\*From outside\*\*/.test(l), l);
+    assert(!/task-notification/.test(t), t);
+  });
+
+  await test("chats with the same name closing at the same moment each keep their own note", async (w) => {
+    w.repo();
+    const chats = Array.from({ length: 6 }, (_, i) => {
+      const c = chatIn(w);
+      c.says("gray grout for the kitchen");
+      c.says(`and door number ${i} is oak`);
+      c.claude("Noted.");
+      return c;
+    });
+    await Promise.all(chats.map((c) => new Promise((r) => spawn(process.execPath, [MEMORY, "closing", JSON.stringify({ session_id: c.id, transcript_path: c.file })], { env: w.env, stdio: "ignore" }).on("close", r))));
+    assert(w.notes().length === 6, `${w.notes().length} notes for 6 chats`);
+    const all = w.notes().map((n) => w.read(`daily/${n}`)).join("\n");
+    for (let i = 0; i < 6; i++) assert(all.includes(`door number ${i} is oak`), `chat ${i} was overwritten`);
+  });
+
   await test("a chat that was cut off is written down when the next one opens", async (w) => {
     w.repo();
     const c = chatIn(w);
@@ -871,6 +920,17 @@ group("update", async () => {
     assert(fs.readFileSync(settings(w), "utf8") === theirs, "it changed");
   });
 
+  await test("a longer status bar command somebody built around the kit's keeps its own parts", async (w) => {
+    const old = install(w, "3.9.0");
+    const bar = path.join(old, "hooks", "statusline.mjs");
+    fs.writeFileSync(settings(w), JSON.stringify({ statusLine: { type: "command", command: `echo shop; node ${JSON.stringify(bar)} --wide | cat` } }));
+    open(w, install(w, NOW));
+    assert(await repaired(w), "the repair never finished");
+    const runner = JSON.stringify(path.join(w.home, ".claude", "second-brain", "run.mjs"));
+    const now = JSON.parse(fs.readFileSync(settings(w), "utf8")).statusLine.command;
+    assert(now === `echo shop; node ${runner} statusline --wide | cat`, now);
+  });
+
   await test("ten chats opening together repair once", async (w) => {
     const old = install(w, "3.9.0");
     fs.writeFileSync(settings(w), settingsText(old));
@@ -1004,35 +1064,55 @@ group("update", async () => {
   }
 
   if (WIN && process.env.CI) {
-    await test("Windows jobs (real ones): old path moves over, a changed time stays, a job switched off stays off", async (w) => {
-      const { scheduleDaily } = await import(pathToFileURL(path.join(PLUGIN, "lib", "platform.mjs")).href);
+    await test("Windows jobs (real ones): the old kind never starts; after the update it runs, at the time and with the switch it had", async (w) => {
       const task = (...a) => spawnSync("schtasks", a, { encoding: "utf8" });
       const names = ["backup", "reflect"].map((j) => `com.secondbrain.${j}`);
+      // Started by Windows, a job sees the machine's own home. Point that at the throwaway vault. Cloud machine only.
+      const own = path.join(os.homedir(), ".claude");
+      fs.mkdirSync(own, { recursive: true });
+      fs.writeFileSync(path.join(own, "second-brain.json"), JSON.stringify({ vault: w.vault }));
+      const ran = async (what) => {
+        task("/Run", "/TN", names[0]);
+        await until(() => w.has(".backup"), 25_000);
+        const result = (task("/Query", "/TN", names[0], "/V", "/FO", "LIST").stdout.match(/Last Result:\s*(-?\d+)/) || [])[1];
+        console.log(`           Windows started ${what}: ${w.has(".backup") ? "it ran" : "nothing ran"}, last result ${result}`);
+        return w.has(".backup");
+      };
       try {
         const old = install(w, "3.9.0");
-        for (const job of ["backup", "reflect"]) {
-          const r = scheduleDaily({ label: `com.secondbrain.${job}`, scriptPath: path.join(old, "hooks", `${job}.mjs`), hour: 3, minute: 7 });
-          assert(r.ok, r.detail);
+        for (const [i, job] of ["backup", "reflect"].entries()) {
+          // Word for word what setup did up to 3.9.0.
+          const tr = `\\"${process.execPath}\\" \\"${path.join(old, "hooks", `${job}.mjs`)}\\"`;
+          const r = task("/Create", "/F", "/SC", "DAILY", "/TN", names[i], "/TR", tr, "/ST", "03:07");
+          assert(r.status === 0, r.stderr);
         }
         task("/Change", "/TN", names[1], "/DISABLE");
+        const before = await ran("the job 3.9.0 made");
+        assert(!before, "the old job did start, so the note in platform.mjs is wrong");
+
         const root = install(w, NOW);
         open(w, root);
         assert(await repaired(w), fs.readFileSync(path.join(w.home, ".claude", "second-brain", "installed.json"), "utf8"));
         const xml = names.map((n) => task("/Query", "/TN", n, "/XML").stdout.replace(/\0/g, ""));
         for (const [i, job] of ["backup", "reflect"].entries()) {
-          assert(/run\.mjs/.test(xml[i]) && !/3\.9\.0/.test(xml[i]) && xml[i].includes(` ${job}</Arguments>`), xml[i]);
+          assert(/run\.mjs/.test(xml[i]) && !/3\.9\.0|\\"/.test(xml[i]) && xml[i].includes(` ${job}</Arguments>`), xml[i]);
           assert(/T03:07:00/.test(xml[i]), "the time changed");
         }
         assert(/<Enabled>false<\/Enabled>/.test(xml[1]) && !/<Enabled>false<\/Enabled>/.test(xml[0]), "a switch was flipped");
         fs.rmSync(old, { recursive: true });
-        // Run the backup exactly as the task spells it out.
-        const [, command] = xml[0].match(/<Command>([^<]*)<\/Command>/);
-        const [, argline] = xml[0].match(/<Arguments>([^<]*)<\/Arguments>/);
         w.put("projects/by-hand.md", "x\n");
-        const r = spawnSync(`"${command.replace(/&quot;|"/g, "")}" ${argline.replace(/&quot;/g, '"')}`, { shell: true, encoding: "utf8", env: w.env });
-        assert(r.status === 0 && w.inHistory("projects/by-hand.md"), `${command} ${argline}: ${r.stdout}${r.stderr}`);
+        assert(await ran("the repaired one"), xml[0]);
+        assert(w.inHistory("projects/by-hand.md"), w.read(".backup"));
+
+        // And one made by this version's own setup.
+        fs.rmSync(path.join(w.vault, ".backup"));
+        const { scheduleDaily } = await import(pathToFileURL(path.join(PLUGIN, "lib", "platform.mjs")).href);
+        const r = scheduleDaily({ label: names[0], scriptPath: path.join(w.home, ".claude", "second-brain", "run.mjs"), args: ["backup"], hour: 22, minute: 20 });
+        assert(r.ok, r.detail);
+        assert(await ran("the one this version's setup makes"), "it did not run");
       } finally {
         for (const n of names) task("/Delete", "/F", "/TN", n);
+        fs.rmSync(path.join(own, "second-brain.json"), { force: true });
       }
     });
   }

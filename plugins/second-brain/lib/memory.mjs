@@ -68,7 +68,7 @@ const FILLER = new Set("a an the and or but to of in on at for with from by is a
 function topicOf(chat, rest) {
   const first = [...rest.said, ...chat.events.filter((e) => e.who === "OWNER")].find((e) => e.who !== "PASTED");
   for (const from of [chat.named, chat.title, first?.text]) {
-    const words = squash(hideKeys(from || "")).toLowerCase().normalize("NFKD").replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter((w) => w && !FILLER.has(w));
+    const words = squash(hideKeys(from || "")).toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "").replace(/[^\p{L}\p{N} ]+/gu, " ").split(/\s+/).filter((w) => w && !FILLER.has(w));
     if (words.length) return words.slice(0, 4).join(" ").slice(0, 48).trim();
   }
   return `chat ${chat.id.slice(0, 8)}`;
@@ -81,9 +81,15 @@ function topicOf(chat, rest) {
 function noteFor(vault, state, topic) {
   if (state.note && fs.existsSync(path.join(vault, state.note)) && mark(read(vault, state.note)) === state.noteMark) return state.note;
   const base = `daily/${today()}-chat-${topic.replace(/ /g, "-")}`;
+  fs.mkdirSync(path.join(vault, "daily"), { recursive: true });
   for (let i = 1; ; i++) {
     const rel = i === 1 ? `${base}.md` : `${base}-${i}.md`;
-    if (!fs.existsSync(path.join(vault, rel))) return rel;
+    try {
+      fs.writeFileSync(path.join(vault, rel), "", { flag: "wx" }); // taken in one step, so two chats never share a name
+      return rel;
+    } catch (err) {
+      if (err.code !== "EEXIST") throw err;
+    }
   }
 }
 
@@ -172,9 +178,8 @@ export function writeDown(vault, file, id, state, why, closing) {
   out.push("", "## What was said", "", ...transcript(rest.rest, owner), "", `To carry on, say: pick up ${topic}`, "");
   const text = out.join("\n");
   const full = path.join(vault, rel);
-  fs.mkdirSync(path.dirname(full), { recursive: true });
-  const isNew = !fs.existsSync(full);
-  if (isNew || fs.readFileSync(full, "utf8") !== text) {
+  const isNew = rel !== state.note;
+  if (fs.readFileSync(full, "utf8") !== text) {
     const tmp = `${full}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, text, "utf8");
     fs.renameSync(tmp, full);
@@ -251,7 +256,7 @@ function handoffText(f, w, owner) {
   const k = (n) => `${Math.round(n / 1000)},000`;
   const who = owner === "You" ? "you" : owner;
   return (
-    `SECOND BRAIN: this chat is almost full. It holds about ${k(f.used)} of the ${k(f.room)} tokens it has room for, ${f.why}. ` +
+    `SECOND BRAIN: this chat is almost full. It holds about ${k(Math.min(f.used, f.room))} of the ${k(f.room)} tokens it has room for, ${f.why}. ` +
     `Everything so far is saved in ${w.note}. ` +
     `Anything still under way finishes first, exactly as planned. ` +
     `Then Claude closes with a few plain lines for ${who}, using no tools: what filled this chat, what is done, what is open and whose move it is ` +

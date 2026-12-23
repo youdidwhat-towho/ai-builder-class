@@ -47,6 +47,8 @@ const label = (job) => `com.secondbrain.${job}`;
 /** A path setup wrote: this kit, in a numbered folder of Claude Code's plugin store. */
 const KIT_PATH = /[^"<>\n]*[\\/]cache[\\/]+[^\\/"<>\n]+[\\/]+second-brain[\\/]+(\d+\.\d+\.\d+)[\\/]+hooks[\\/]+(heartbeat|reflect|backup|statusline)\.mjs/;
 
+const literal = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 const readText = (file) => {
   try {
     return fs.readFileSync(file, "utf8");
@@ -87,7 +89,7 @@ function jobText(job) {
   if (!IS_WIN) return null;
   try {
     const out = execFileSync("schtasks", ["/Query", "/TN", label(job), "/XML"], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, timeout: 15_000 });
-    return out[1] === 0 ? out.toString("utf16le") : out.toString("utf8");
+    return (out[1] === 0 ? out.toString("utf16le") : out.toString("utf8")).replace(/&quot;/g, '"');
   } catch {
     return null;
   }
@@ -145,9 +147,14 @@ function moveJob(job) {
     return true;
   }
   // Windows hands out the whole task as XML and takes it back the same way,
-  // with its time and its on or off switch as they were.
-  const next = text.replace(hit[0], () => xml(RUNNER)).replace(/<\/Arguments>/, () => ` ${job}</Arguments>`);
-  if (next === text || !next.includes(` ${job}</Arguments>`)) return false; // not the shape setup writes
+  // with its time and its on or off switch as they were. Setup used to store
+  // the paths with a stray \" around them, which Windows cannot start, so the
+  // quotes are written fresh.
+  const node = text.match(/<Command>(?:\\?")?([^"<]*?)\\?"?<\/Command>/)?.[1];
+  if (!node || !/node(\.exe)?$/i.test(node)) return false; // not the shape setup writes
+  const next = text
+    .replace(/<Command>[^<]*<\/Command>/, () => `<Command>"${fs.existsSync(node) ? node : xml(process.execPath)}"</Command>`)
+    .replace(new RegExp(`(?:\\\\?")?${literal(hit[0])}(?:\\\\?")?`), () => `"${xml(RUNNER)}" ${job}`);
   const file = path.join(os.tmpdir(), `second-brain-${job}-${process.pid}.xml`);
   fs.writeFileSync(file, "\ufeff" + next.replace(/^\ufeff/, "").replace(/encoding="[^"]*"/i, 'encoding="UTF-16"'), "utf16le");
   try {
@@ -174,8 +181,10 @@ function moveStatusBar(file) {
   const command = JSON.parse(text).statusLine?.command;
   const hit = typeof command === "string" && command.match(KIT_PATH);
   if (!hit) return false;
-  const next = text.replace(JSON.stringify(command), () => JSON.stringify(statusCommand()));
-  if (next === text || JSON.parse(next).statusLine.command !== statusCommand()) return false;
+  // Only the path. Somebody may have built a longer command around it.
+  const moved = command.replace(new RegExp(`(["']?)${literal(hit[0])}\\1`), () => `${JSON.stringify(RUNNER)} statusline`);
+  const next = text.replace(JSON.stringify(command), () => JSON.stringify(moved));
+  if (next === text || JSON.parse(next).statusLine.command !== moved) return false;
   if (fs.readFileSync(file, "utf8") !== text) return false; // Claude Code just wrote it. Next time.
   replace(file, next);
   return true;
