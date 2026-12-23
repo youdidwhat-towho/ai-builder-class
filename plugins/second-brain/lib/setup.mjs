@@ -41,11 +41,12 @@ function report(name, state, detail) {
 }
 
 /** Copy without clobbering. This is what makes re-running safe. */
-function copyTree(src, dest) {
+function copyTree(src, dest, skip = "") {
   if (!fs.existsSync(src)) return 0;
   fs.mkdirSync(dest, { recursive: true });
   let n = 0;
   for (const e of fs.readdirSync(src, { withFileTypes: true })) {
+    if (e.name === skip) continue;
     const from = path.join(src, e.name);
     const to = path.join(dest, e.name);
     if (e.isDirectory()) n += copyTree(from, to);
@@ -91,7 +92,11 @@ async function main() {
 
   try {
     fs.mkdirSync(vault, { recursive: true });
-    const added = copyTree(path.join(PLUGIN, "vault-template"), vault);
+    // The first interview deletes its own file when it is done. Bringing it
+    // back into a vault that is in use would start the interview again, and
+    // that rewrites their CLAUDE.md.
+    const inUse = fs.existsSync(path.join(vault, "CLAUDE.md"));
+    const added = copyTree(path.join(PLUGIN, "vault-template"), vault, inUse ? "BOOTSTRAP.md" : "");
     fs.writeFileSync(
       CONFIG,
       JSON.stringify({ vault, installed: new Date().toISOString() }, null, 2)
