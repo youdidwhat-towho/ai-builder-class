@@ -23,8 +23,12 @@
 //
 // Three verdicts. Allow is exit 0 with nothing printed. Ask prints the
 // hookSpecificOutput JSON Claude Code reads for a confirmation prompt. Block
-// is exit 2 with the reason on stderr, which Claude sees and can act on. For
-// PowerShell a block is that same JSON, for the reason given in main().
+// is exit 2 with the reason on stderr, which Claude sees and can act on.
+//
+// For PowerShell, hooks.json starts this script with "args", without a shell
+// in between. The other way, a PC without Git Bash starts a whole PowerShell
+// for it on every command, and there Claude Code takes a guard that crashed
+// for a refusal, and before 2.1.309 took a refusal for a crash.
 //
 // Patterns live in guard-patterns.json beside this file. A person can add
 // their own in ~/.claude/second-brain-guard.json with the same keys; those
@@ -363,8 +367,9 @@ function globReaches(glob, patterns) {
     const hit = !/^\**$/.test(part) && landsOn(part);
     if (hit) return hit;
   }
-  const from = full.split(/[*?{[]/)[0].toLowerCase();
-  return (from && patterns.find((pat) => expand(pat).toLowerCase().startsWith(from))) || null;
+  const place = (p) => p.toLowerCase().replace(/^[a-z]:(?=\/)/, ""); // "/" is also the top of C:
+  const from = place(full.split(/[*?{[]/)[0]);
+  return (from && patterns.find((pat) => place(expand(pat)).startsWith(from))) || null;
 }
 
 export function checkRead(toolName, input, cfg) {
@@ -461,17 +466,13 @@ function main() {
     process.stderr.write(`GUARD: ${r.reason}\n`);
     return;
   }
-  // On a PC without Git Bash this script itself runs through PowerShell, and
-  // there Claude Code before 2.1.309 lost the exit code: a refusal by exit 2
-  // refused nothing. A "deny" in so many words holds on every version.
-  const refused = r.verdict === "block" && payload.tool_name === "PowerShell";
-  if (r.verdict === "ask" || refused) {
+  if (r.verdict === "ask") {
     process.stdout.write(
       JSON.stringify({
         hookSpecificOutput: {
           hookEventName: "PreToolUse",
-          permissionDecision: refused ? "deny" : "ask",
-          permissionDecisionReason: refused ? `BLOCKED: ${r.reason}` : r.reason,
+          permissionDecision: "ask",
+          permissionDecisionReason: r.reason,
         },
       }) + "\n"
     );
