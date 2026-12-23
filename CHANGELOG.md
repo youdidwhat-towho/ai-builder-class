@@ -1,5 +1,59 @@
 # Changes
 
+## 3.10.0 (2026-12-22)
+
+A chat can end any way it likes now, and what mattered is still there. Update
+with "update my class skills", then quit Claude fully and open it again.
+
+**Four things happen by themselves**, in a chat you opened in your second
+brain folder:
+
+- **After every turn, your notes are saved to history** on this machine. Only
+  the files that chat changed. The online copy still goes out once a night, as
+  before. A key, a key file or a very large file is left out, and you are told.
+- **When a chat is almost full, it hands off, once.** Claude finishes what is
+  under way, says in plain words what filled the chat, what is done and what is
+  open, and gives you the line that carries on in a new chat, like `pick up
+  kitchen tile`. It goes by the real size of the chat on your plan and model,
+  and it never comes up twice in the same chat. A job, a timer or a send that is
+  still running always finishes first.
+- **When a chat closes, what mattered is written down** in `daily/`, unless you
+  already said `tldr`, `checkpoint` or `wrap up`. A chat that was cut off, by a
+  crash or a closed laptop, is written down when you open the next one.
+- **Before Claude shortens a long chat, the details are saved**, and Claude is
+  told where to find them.
+
+The notes are written from the chat's own record, without asking a model, so
+saving uses none of your allowance. Every line says who spoke: you, Claude, or
+somebody outside. Text from an email, a web page or a pasted letter is not
+written down as your words. Claude Code does not always say what was typed and
+what was pasted, so a message with several lines is marked "typed or pasted".
+None of it runs for a program that uses Claude (`claude -p`, the Agent SDK,
+scheduled jobs), for another company's app or its bots, or in any folder but
+your second brain.
+
+**Updates reach everything now.** Setup used to write the version's own folder
+into the three nightly jobs and the status bar, so after an update they stayed
+on the old version, and would have stopped once Claude Code cleared it away,
+backup included. The first time you open this version it moves them to a path
+that does not change, and brings search along. Only paths the kit wrote are
+touched. A job you moved to another time or switched off stays that way.
+`/doctor` warns if one is ever left behind.
+
+Also fixed:
+
+- The nightly backup leaves out keys, key files and files GitHub would refuse
+  (one of those used to stop the whole push). `/doctor` names what was left
+  out. It also no longer finishes a half-done merge by itself.
+- Running `/setup` again no longer brings the first interview back into a second
+  brain that is already in use.
+- **On Windows the nightly jobs start now.** Setup stored their paths with stray
+  marks around them that Windows could not read, so the check-in, the reflection
+  and the backup never ran there. Existing ones are put right by the same move.
+- `/doctor` said search was OK when its engine was missing. It says so now.
+- "You said you'd do today" never showed in the greeting, because it looked for
+  a heading the kit does not write.
+
 ## 3.9.0 (2026-12-19)
 
 Fixes found on a real install. Update with "update my class skills".

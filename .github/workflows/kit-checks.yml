@@ -26,3 +26,28 @@ jobs:
         run: |
           node -e 'JSON.parse(require("fs").readFileSync(".claude-plugin/marketplace.json"))'
           node -e 'JSON.parse(require("fs").readFileSync("plugins/second-brain/.claude-plugin/plugin.json"))'
+
+  # The memory features and the repair after an update, on every kind of
+  # machine the kit is sold for. People's laptops, not servers: a file lock, a
+  # path with a drive letter or a scheduled job behaves differently on each.
+  memory:
+    name: Memory on ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Apple silicon, os: macos-latest, node: 20 }
+          - { name: Intel Mac, os: macos-15-intel, node: 20 }
+          - { name: Windows, os: windows-latest, node: 20 }
+          - { name: Linux with the oldest Node, os: ubuntu-latest, node: 18 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Machine
+        run: node -p "process.platform + ' ' + process.arch + ', Node ' + process.version"
+      - name: Memory tests
+        run: node scripts/test-memory.mjs

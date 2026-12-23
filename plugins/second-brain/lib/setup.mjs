@@ -41,11 +41,12 @@ function report(name, state, detail) {
 }
 
 /** Copy without clobbering. This is what makes re-running safe. */
-function copyTree(src, dest) {
+function copyTree(src, dest, skip = "") {
   if (!fs.existsSync(src)) return 0;
   fs.mkdirSync(dest, { recursive: true });
   let n = 0;
   for (const e of fs.readdirSync(src, { withFileTypes: true })) {
+    if (e.name === skip) continue;
     const from = path.join(src, e.name);
     const to = path.join(dest, e.name);
     if (e.isDirectory()) n += copyTree(from, to);
@@ -91,7 +92,11 @@ async function main() {
 
   try {
     fs.mkdirSync(vault, { recursive: true });
-    const added = copyTree(path.join(PLUGIN, "vault-template"), vault);
+    // The first interview deletes its own file when it is done. Bringing it
+    // back into a vault that is in use would start the interview again, and
+    // that rewrites their CLAUDE.md.
+    const inUse = fs.existsSync(path.join(vault, "CLAUDE.md"));
+    const added = copyTree(path.join(PLUGIN, "vault-template"), vault, inUse ? "BOOTSTRAP.md" : "");
     fs.writeFileSync(
       CONFIG,
       JSON.stringify({ vault, installed: new Date().toISOString() }, null, 2)
@@ -114,22 +119,29 @@ async function main() {
   // ---- Daily jobs --------------------------------------------------------
   try {
     const { scheduleDaily } = await load("platform.mjs");
+    // The jobs name a path with no version in it, so the next update cannot
+    // strand them. See lib/run.mjs.
+    const { RUNNER, installRunner } = await load("paths.mjs");
+    installRunner({ repaired: true });
     const beat = scheduleDaily({
       label: "com.secondbrain.heartbeat",
-      scriptPath: path.join(PLUGIN, "hooks", "heartbeat.mjs"),
+      scriptPath: RUNNER,
+      args: ["heartbeat"],
       hour: 7,
       minute: 30,
     });
     const reflect = scheduleDaily({
       label: "com.secondbrain.reflect",
-      scriptPath: path.join(PLUGIN, "hooks", "reflect.mjs"),
+      scriptPath: RUNNER,
+      args: ["reflect"],
       hour: 22,
       minute: 0,
     });
     // After reflection, so the night's connection note rides along.
     const backup = scheduleDaily({
       label: "com.secondbrain.backup",
-      scriptPath: path.join(PLUGIN, "hooks", "backup.mjs"),
+      scriptPath: RUNNER,
+      args: ["backup"],
       hour: 22,
       minute: 20,
     });
@@ -163,8 +175,9 @@ async function main() {
   // ---- Status bar + layout --------------------------------------------
   try {
     const s = await load("settings.mjs");
+    const { statusCommand } = await load("paths.mjs");
     const before = s.readSettings();
-    const { settings: after, changed } = s.applyDisplay(before, path.join(PLUGIN, "hooks"));
+    const { settings: after, changed } = s.applyDisplay(before, statusCommand());
     if (changed.length) {
       s.backup();
       s.writeSettings(after);

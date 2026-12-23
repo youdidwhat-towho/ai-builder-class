@@ -83,14 +83,14 @@ export function writeSettings(settings, file = SETTINGS) {
  * unset, because someone who chose the other layout chose it.
  * Returns the settings plus a list of what changed, for the setup report.
  */
-export function applyDisplay(settings, hooksDir) {
+export function applyDisplay(settings, cmd) {
   const out = { ...settings };
   const changed = [];
-  const cmd = `node ${JSON.stringify(path.join(hooksDir, "statusline.mjs"))}`;
   const current = out.statusLine?.command || "";
-  if (!out.statusLine || /second-brain|statusline\.mjs/.test(current)) {
+  // Ours is one this kit wrote. Somebody's own statusline.mjs is theirs.
+  if (!out.statusLine || /second-brain[\\/]+([\d.]+[\\/]+)?(hooks[\\/]+statusline|run)\.mjs/.test(current)) {
     if (current !== cmd) {
-      out.statusLine = { type: "command", command: cmd };
+      out.statusLine = { ...out.statusLine, type: "command", command: cmd };
       changed.push("status bar");
     }
   }

@@ -19,6 +19,7 @@ import { vaultPath, today, dailyFile, CONFIG, backupState } from "../lib/vault.m
 import { readSettings, SETTINGS, TAG } from "../lib/settings.mjs";
 import { scheduleExists, IS_WIN, IS_MAC, readSleepSettings, parseSleepSettings } from "../lib/platform.mjs";
 import { loadIndex } from "../lib/search.mjs";
+import { ROOT, ENGINE, VERSION, tiedToAVersion } from "../lib/paths.mjs";
 
 const KIT = path.join(os.homedir(), ".claude", "second-brain");
 // The install is a plugin now, so the universal fix is to reinstall it and
@@ -173,6 +174,22 @@ function checkSchedule(vault) {
   }
 }
 
+/**
+ * Do the jobs and the status bar run the version that is installed? They used
+ * to name the version's own folder, which an update leaves behind and Claude
+ * Code later clears.
+ */
+function checkVersions() {
+  for (const t of tiedToAVersion()) {
+    const what = t.version ? `runs version ${t.version}, and ${VERSION} is installed` : "points at a file that is missing";
+    (t.gone ? bad : warn)(
+      `Version of the ${t.name}`,
+      t.gone && t.version ? `${what}. The old one is gone, so it no longer runs` : what,
+      "Close Claude fully and open it again, then run /doctor once more: a new version moves these over by itself. If this line stays, run /setup."
+    );
+  }
+}
+
 /** Reflection is what makes the vault get smarter instead of just bigger. */
 function checkReflection(vault) {
   if (!scheduleExists("com.secondbrain.reflect")) {
@@ -212,6 +229,12 @@ function checkBackup(vault) {
     return;
   }
   const hours = (Date.now() - new Date(s.pushedAt || s.at).getTime()) / 3_600_000;
+  if (s.left?.length)
+    warn(
+      "Left out of the backup",
+      s.left.slice(0, 5).join("; ") + (s.left.length > 5 ? `; and ${s.left.length - 5} more` : ""),
+      "These files are only on this machine. Move a key or a password into a password manager and take it out of the note, and the note is backed up again that night. Keep a very large file somewhere else."
+    );
   if (s.state === "failed") {
     bad(
       "Nightly backup",
@@ -270,7 +293,11 @@ function checkSleep() {
 function checkSearch(vault) {
   const index = loadIndex(vault);
   const n = index.entries?.length || 0;
-  if (n > 0) ok("Search", `${n} pieces indexed`);
+  // The index is only the notes. Without the engine there is nothing to search
+  // them with, and this used to say OK.
+  if (!fs.existsSync(path.join(ROOT, ENGINE)))
+    bad("Search", `its engine is not installed${n ? `, so the ${n} indexed pieces cannot be searched` : ""}`, "Run:  /setup   (it puts the engine back and never touches your notes)");
+  else if (n > 0) ok("Search", `${n} pieces indexed`);
   else
     warn(
       "Search",
@@ -388,6 +415,7 @@ function main() {
     checkSchedule(vault);
     checkReflection(vault);
     checkBackup(vault);
+    checkVersions();
     checkSleep();
     checkSearch(vault);
     checkNotes(vault);

@@ -158,6 +158,12 @@ Three states, and the morning greeting always says which one you are in:
 | saved on this machine only | history is kept, but a lost laptop is a lost vault. Ask to get the online copy connected. |
 | FAILED last night | there is an online copy and last night did not reach it. `/doctor` says why. |
 
+During the day every chat saves its own notes to that same history, right
+after each turn, on your machine. A chat that closes, gets cut off or fills up
+is written down in `daily/` by itself, with who said what on every line. Say
+`pick up` and the topic to carry on. That runs with the plugin, in chats you
+open in your second brain folder, and it uses none of your Claude allowance.
+
 Connecting the online copy needs a free GitHub account and about five
 minutes, and it gets done at install. The repository is private. Nobody but
 you can read it.

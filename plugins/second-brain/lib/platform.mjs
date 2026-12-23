@@ -55,21 +55,23 @@ export function kitHome() {
  * scheduled job should still finish the install with everything else
  * working, and say so loudly rather than fail the whole run.
  */
-export function scheduleDaily({ label, scriptPath, hour, minute }) {
+export function scheduleDaily({ label, scriptPath, args = [], hour, minute }) {
   try {
     return IS_WIN
-      ? scheduleWindows({ label, scriptPath, hour, minute })
-      : scheduleLaunchd({ label, scriptPath, hour, minute });
+      ? scheduleWindows({ label, scriptPath, args, hour, minute })
+      : scheduleLaunchd({ label, scriptPath, args, hour, minute });
   } catch (err) {
     return { ok: false, detail: err.message };
   }
 }
 
-function scheduleWindows({ label, scriptPath, hour, minute }) {
+function scheduleWindows({ label, scriptPath, args, hour, minute }) {
   const nodeExe = process.execPath;
-  // schtasks takes the whole command as one /TR value. Inner quotes get
-  // doubled, which is cmd.exe's only quoting mechanism.
-  const tr = `\\"${nodeExe}\\" \\"${scriptPath}\\"`;
+  // schtasks takes the whole command as one /TR value, with plain quotes in
+  // it. Node already escapes them for the command line. Escaping them here as
+  // well stored a stray \" on both sides of each path, and Windows then could
+  // not find the program: until 3.10.0 no nightly job ever started there.
+  const tr = [`"${nodeExe}" "${scriptPath}"`, ...args].join(" ");
   const time = `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
 
   execFileSync(
@@ -80,7 +82,7 @@ function scheduleWindows({ label, scriptPath, hour, minute }) {
   return { ok: true, detail: `Task Scheduler job "${label}" at ${time} daily` };
 }
 
-function scheduleLaunchd({ label, scriptPath, hour, minute }) {
+function scheduleLaunchd({ label, scriptPath, args, hour, minute }) {
   const dir = path.join(os.homedir(), "Library", "LaunchAgents");
   fs.mkdirSync(dir, { recursive: true });
   const plistPath = path.join(dir, `${label}.plist`);
@@ -95,7 +97,7 @@ function scheduleLaunchd({ label, scriptPath, hour, minute }) {
   <key>ProgramArguments</key>
   <array>
     <string>${process.execPath}</string>
-    <string>${scriptPath}</string>
+    <string>${scriptPath}</string>${args.map((a) => `\n    <string>${a}</string>`).join("")}
   </array>
   <key>StartCalendarInterval</key>
   <dict>
