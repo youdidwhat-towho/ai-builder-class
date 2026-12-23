@@ -363,8 +363,9 @@ function globReaches(glob, patterns) {
     const hit = !/^\**$/.test(part) && landsOn(part);
     if (hit) return hit;
   }
-  const from = full.split(/[*?{[]/)[0].toLowerCase();
-  return (from && patterns.find((pat) => expand(pat).toLowerCase().startsWith(from))) || null;
+  const place = (p) => p.toLowerCase().replace(/^[a-z]:(?=\/)/, ""); // "/" is also the top of C:
+  const from = place(full.split(/[*?{[]/)[0]);
+  return (from && patterns.find((pat) => place(expand(pat)).startsWith(from))) || null;
 }
 
 export function checkRead(toolName, input, cfg) {
