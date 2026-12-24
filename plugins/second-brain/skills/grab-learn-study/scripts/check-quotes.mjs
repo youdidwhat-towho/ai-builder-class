@@ -31,13 +31,16 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 const Q = `"\u201c\u201d`;
+// Any quote followed by a file name in backticks is a citation, whatever the file: one this cannot use fails, never slips by.
 const PAIR = new RegExp(
-  `[${Q}]([^${Q}\\n]{3,600})[${Q}]\\s*(?:\\([^)\`]*\\)\\s*)?(?:\\(\\s*|[-:,]\\s*|in\\s+)?` +
-    "`([^`]+?\\.(?:md|srt|vtt|txt|html))(?::\\d+(?:-\\d+)?)?(?:\\s[^`]*)?`",
+  `[${Q}]([^${Q}\\n]{1,600})[${Q}]\\s*(?:\\([^)\`]*\\)\\s*)?(?:\\(\\s*|[-:,]\\s*|in\\s+)?` +
+    "`([^`\\s]+?\\.[A-Za-z0-9]{1,5})(?::\\d+(?:-\\d+)?)?(?:\\s[^`]*)?`",
   "g"
 );
 const TIMING = /^(?:\d+\n)?[\d:.,]+ --> [\d:.,]+.*\n/gm;
 const PASTED_TIME = /^\s*\d{1,2}(?::\d{2}){1,2}\s*$/gm;
+/** A pasted transcript has a time on a line of its own, again and again; an ordinary document does not. */
+const isTranscript = (raw) => (raw.match(PASTED_TIME) || []).length >= 3;
 const CUT = /\s*(?:\.\.\.|…|\[\.\.\.\])\s*/;
 const WORDCH = /[\p{L}\p{N}]/u;
 
@@ -47,7 +50,7 @@ export function norm(s) {
     .replace(/[\u201c\u201d]/g, '"')
     .replace(/[\u2013\u2014]/g, "-")
     .replace(/\u00a0/g, " ")
-    .replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, "$2")
+    .replace(/(^|[^\p{L}\p{N}*_])(\*\*|__)(?=\S)([^\n]*?\S)\2(?![\p{L}\p{N}*_])/gu, "$1$3")
     .replace(/(^|[^\p{L}\p{N}*])\*(?=\S)([^*\n]*?\S)\*(?![\p{L}\p{N}])/gu, "$1$2")
     .replace(/(^|[^\p{L}\p{N}_])_(?=\S)([^_\n]*?\S)_(?![\p{L}\p{N}])/gu, "$1$2")
     .replace(/`/g, "")
@@ -63,9 +66,13 @@ export function found(quote, text) {
   let at = 0;
   for (const piece of pieces) {
     let i = text.indexOf(piece, at);
-    const whole = (k) =>
-      (!WORDCH.test(piece[0]) || k === 0 || !WORDCH.test(text[k - 1])) &&
-      (!WORDCH.test(piece[piece.length - 1]) || k + piece.length >= text.length || !WORDCH.test(text[k + piece.length]));
+    // "10" is not "100", "10.95" or "10,000": a digit, or a point or comma before a digit, continues a number.
+    const joins = (a, b) => a !== undefined && b !== undefined && (WORDCH.test(a) && WORDCH.test(b) || (/\d/.test(a) && /[.,]/.test(b)) || (/[.,]/.test(a) && /\d/.test(b)));
+    const whole = (k) => {
+      const end = k + piece.length;
+      return !joins(text[k - 1], piece[0]) && !(/\d/.test(piece[0]) && /[.,]/.test(text[k - 1] || "") && /\d/.test(text[k - 2] || "")) &&
+        !joins(piece[piece.length - 1], text[end]) && !(/\d/.test(piece[piece.length - 1]) && /[.,]/.test(text[end] || "") && /\d/.test(text[end + 1] || ""));
+    };
     while (i >= 0 && !whole(i)) i = text.indexOf(piece, i + 1);
     if (i < 0) return false;
     at = i + piece.length;
@@ -92,14 +99,17 @@ const inside = (child, parent) => {
 export function check(files, base, { requireQuote = [] } = {}) {
   const cache = new Map();
   let sourcesReal = null;
+  let noSources = "there is no sources/ folder";
   try {
-    sourcesReal = fs.realpathSync(path.join(base, "sources"));
+    if (fs.lstatSync(path.join(base, "sources")).isSymbolicLink()) noSources = "sources/ is a link to somewhere else";
+    else sourcesReal = fs.realpathSync(path.join(base, "sources"));
   } catch {
     // no sources folder: every quote is NO SOURCE
   }
+  const notSources = ["cards", "study"].map((d) => path.join(fs.realpathSync(base), d));
   /** The text of a file in sources/, or a reason it cannot be used. */
   const source = (rel) => {
-    if (!sourcesReal) return { why: "there is no sources/ folder" };
+    if (!sourcesReal) return { why: noSources };
     if (path.isAbsolute(rel) || /^[a-z]:/i.test(rel)) return { why: "a source must be a file in sources/, not a full path" };
     const clean = rel.replace(/\\/g, "/").replace(/^\.\//, "");
     const cand = clean.startsWith("sources/") ? path.join(base, clean) : path.join(base, "sources", clean);
@@ -109,12 +119,12 @@ export function check(files, base, { requireQuote = [] } = {}) {
     } catch {
       return { why: "no such file" };
     }
-    if (!inside(real, sourcesReal)) return { why: "not a file in sources/" };
+    if (!inside(real, sourcesReal) || notSources.some((d) => real === d || inside(real, d))) return { why: "not a file in sources/" };
     if (!fs.statSync(real).isFile()) return { why: "not a file" };
     if (!cache.has(real)) {
       let raw = fs.readFileSync(real, "utf8").replace(/\r\n?/g, "\n");
       if (/\.(srt|vtt)$/i.test(real)) raw = raw.replace(TIMING, "");
-      raw = raw.replace(PASTED_TIME, "");
+      if (isTranscript(raw)) raw = raw.replace(PASTED_TIME, "");
       cache.set(real, norm(raw));
     }
     return { text: cache.get(real) };

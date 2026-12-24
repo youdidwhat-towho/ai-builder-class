@@ -409,6 +409,151 @@ await test("names: Windows' reserved file names are never used; times and a mid-
   assert(g.safeUrl("https://a.example/p?sig=abc&x=1") === "https://a.example/p?sig=REMOVED&x=1", g.safeUrl("https://a.example/p?sig=abc&x=1"));
 });
 
+/* ---------- from the second reader's re-read ---------- */
+
+await test("quote check: a made-up short quote or a quote citing a file it cannot read fails the card", async (dir) => {
+  quoteCorpus(dir);
+  put(dir, "sources/raw/guide.pdf", "%PDF-1.4 not text");
+  put(dir, "cards/mixed.md", '"Pick one accent colour" (`sources/lesson.txt`)\n"zq" (`sources/lesson.txt`)\n"for the action only" (`sources/raw/guide.pdf`)\n');
+  const r = await run(QUOTES, [dir]);
+  assert(r.status === 1 && /1 of 3/.test(r.out), r.out);
+});
+
+await test("quote check: sources/ that is a link to the cards cannot be cited", async (dir) => {
+  put(dir, "cards/self.md", '"an invented sentence that appears only here" (`sources/self.md`)\n');
+  try {
+    fs.symlinkSync(path.join(dir, "cards"), path.join(dir, "sources"), process.platform === "win32" ? "junction" : "dir");
+  } catch {
+    return;
+  }
+  const r = await run(QUOTES, [dir]);
+  assert(r.status === 1 && /sources\/ is a link/.test(r.out), r.out);
+});
+
+await test("quote check: 10 is not 10.95 or 10,000, and 2**3**4 is not 234", async (dir) => {
+  put(dir, "sources/n.txt", "It costs 10.95 today. About 10,000 people came. The answer is 2**3**4 here.\n");
+  put(dir, "cards/a.md", '"It costs 10" (`sources/n.txt`)\n');
+  put(dir, "cards/b.md", '"About 10 people" (`sources/n.txt`)\n');
+  put(dir, "cards/c.md", '"The answer is 234" (`sources/n.txt`)\n');
+  let r = await run(QUOTES, [dir]);
+  assert(r.status === 1 && /0 of 3/.test(r.out), r.out);
+  put(dir, "cards/a.md", '"It costs 10.95 today" (`sources/n.txt`)\n');
+  put(dir, "cards/b.md", '"About 10,000 people came" (`sources/n.txt`)\n');
+  put(dir, "cards/c.md", '"The answer is 2**3**4 here" (`sources/n.txt`)\n');
+  r = await run(QUOTES, [dir]);
+  assert(r.status === 0, r.out);
+});
+
+await test("quote check: a time on its own line in an ordinary document cannot be skipped", async (dir) => {
+  put(dir, "sources/minutes.txt", "The meeting starts at\n12:30\nin the main hall.\n");
+  put(dir, "cards/a.md", '"The meeting starts at in the main hall" (`sources/minutes.txt`)\n');
+  const r = await run(QUOTES, [dir]);
+  assert(r.status === 1, r.out);
+});
+
+await test("grab: two links that differ only in a token stay two sources, a failed refresh keeps the good capture, a hand fix is never overwritten", async (dir) => {
+  let up = true;
+  const page = (n) => `<html><head><title>Guide</title></head><body><main><p>Page ${n}. ${words(120)}</p></main></body></html>`;
+  const server = http.createServer((req, res) => {
+    if (req.url.startsWith("/g?code=A")) return res.writeHead(200, { "content-type": "text/html" }), res.end(page("A"));
+    if (req.url.startsWith("/g?code=B")) return res.writeHead(200, { "content-type": "text/html" }), res.end(page("B"));
+    if (req.url.startsWith("/flaky")) return up ? (res.writeHead(200, { "content-type": "text/html" }), res.end(page("F"))) : res.writeHead(500).end();
+    if (req.url.startsWith("/fake.txt")) return res.writeHead(200, { "content-type": "application/zip" }), res.end("PK\u0003\u0004");
+    if (req.url.startsWith("/thin")) return res.writeHead(200, { "content-type": "text/html" }), res.end('<html><body><a href="/one">one</a><a href="/two">two</a></body></html>');
+    res.writeHead(404).end();
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const corpus = path.join(dir, "s");
+    await run(GRAB, [`${base}/g?code=A#access_token=XYZ`, corpus]);
+    await run(GRAB, [`${base}/g?code=B`, corpus]);
+    const txt = fs.readdirSync(path.join(corpus, "sources")).filter((f) => f.endsWith(".txt"));
+    assert(txt.length === 2, `token twins collapsed: ${txt.join(", ")}`);
+    const man = fs.readFileSync(path.join(corpus, "manifest.md"), "utf8");
+    assert(!/XYZ|code=A|code=B/.test(man) && /code=REMOVED/.test(man), man);
+
+    await run(GRAB, [`${base}/flaky`, corpus, "--name", "flaky"]);
+    up = false;
+    let r = await run(GRAB, [`${base}/flaky`, corpus, "--name", "flaky"]);
+    assert(r.status === 3, r.out);
+    let m = fs.readFileSync(path.join(corpus, "manifest.md"), "utf8");
+    assert(/\| sources\/flaky\.txt \| .*web page.*the last refresh failed/.test(m), m);
+    up = true;
+    await run(GRAB, [`${base}/flaky`, corpus, "--name", "flaky"]);
+    m = fs.readFileSync(path.join(corpus, "manifest.md"), "utf8");
+    assert((m.match(/flaky/g) || []).length === 2 && !/refresh failed/.test(m), `doubled or stale:\n${m}`);
+
+    const f = path.join(corpus, "sources", "flaky.txt");
+    fs.appendFileSync(f, "A correction made by hand.\n");
+    r = await run(GRAB, [`${base}/flaky`, corpus, "--name", "flaky"]);
+    assert(r.status === 3 && /changed or added by hand/.test(r.out) && fs.readFileSync(f, "utf8").includes("A correction made by hand."), r.out);
+
+    r = await run(GRAB, [`${base}/fake.txt`, corpus]);
+    assert(r.status === 3 && /application\/zip/.test(r.out), r.out);
+    r = await run(GRAB, [`${base}/thin`, corpus, "--name", "thin"]);
+    assert(r.status === 3 && fs.existsSync(path.join(corpus, "sources", "raw", "thin.html")), r.out);
+    assert(fs.readFileSync(path.join(corpus, "sources", "raw", "thin.links.txt"), "utf8").includes(`${base}/one`), "links of a thin page lost");
+  } finally {
+    server.close();
+  }
+});
+
+await test("grab: a short note with a Source line does not clear a failed link; a hand-saved Source loses its token; a damaged log does not crash", async (dir) => {
+  const corpus = path.join(dir, "s");
+  await run(GRAB, ["http://127.0.0.1:9/gone", corpus]);
+  put(corpus, "sources/biblio.txt", "Source: http://127.0.0.1:9/gone\n\nSeven words of a short bibliography.\n");
+  put(corpus, "sources/pasted.txt", `Source: https://x.example/p?token=SECRET9\n\n${words(60)}\n`);
+  let r = await run(GRAB, ["measure", corpus]);
+  let man = fs.readFileSync(path.join(corpus, "manifest.md"), "utf8");
+  assert(/NOT READ/.test(man), `a short note cleared the failed link:\n${man}`);
+  assert(!/SECRET9/.test(man), man);
+  fs.writeFileSync(path.join(corpus, "sources", "raw", "grab-log.json"), "[null, 3, {\"origin\": \"x\"}]");
+  r = await run(GRAB, ["measure", corpus]);
+  assert(r.status === 0, r.out);
+});
+
+await test("grab: a file in a key folder is left out; repeating a folder through another path to it does not double it", async (dir) => {
+  const src = path.join(dir, "home");
+  put(src, ".config/gh/hosts.yml", "oauth_token: pretend\n");
+  put(src, "notes.txt", `${words(60)}\n`);
+  const corpus = path.join(dir, "study");
+  let r = await run(GRAB, [path.join(src, ".config", "gh", "hosts.yml"), corpus]);
+  assert(r.status === 3 && /left out/.test(r.out), r.out);
+  await run(GRAB, [src, corpus]);
+  try {
+    fs.symlinkSync(src, path.join(dir, "alias"), process.platform === "win32" ? "junction" : "dir");
+    r = await run(GRAB, [path.join(dir, "alias"), corpus]);
+  } catch {
+    // no links on this machine
+  }
+  const man = fs.readFileSync(path.join(corpus, "manifest.md"), "utf8");
+  assert(/Captured files with text: 1, 60 words/.test(man), man);
+  assert(!fs.readdirSync(path.join(corpus, "sources")).some((f) => /hosts/.test(f)), "the key file was copied");
+});
+
+await test("grab: replacing a file keeps its permissions, and a damaged log in a linked folder is not touched", async (dir) => {
+  if (process.platform === "win32") return;
+  const corpus = path.join(dir, "s");
+  const notes = put(dir, "notes.txt", `${words(60)}\n`);
+  await run(GRAB, [notes, corpus]);
+  fs.chmodSync(path.join(corpus, "manifest.md"), 0o600);
+  await run(GRAB, ["measure", corpus]);
+  assert((fs.statSync(path.join(corpus, "manifest.md")).mode & 0o777) === 0o600, "permissions changed");
+  const outside = path.join(dir, "outside");
+  put(outside, "grab-log.json", "{broken");
+  const c2 = path.join(dir, "s2");
+  fs.mkdirSync(path.join(c2, "sources"), { recursive: true });
+  fs.symlinkSync(outside, path.join(c2, "sources", "raw"), "dir");
+  const r = await run(GRAB, ["measure", c2]);
+  assert(r.status === 1 && /link to somewhere else/.test(r.out), r.out);
+  assert(fs.readFileSync(path.join(outside, "grab-log.json"), "utf8") === "{broken", "the outside file was renamed or changed");
+});
+
+await test("words: a real Title: line after the capture header still counts", () => {
+  assert(g.countWords("Source: x\nCaptured: y\n\nTitle: The Real Heading of this\nmore words here") === 9, String(g.countWords("Source: x\nCaptured: y\n\nTitle: The Real Heading of this\nmore words here")));
+});
+
 /* ---------- the skill's promises ---------- */
 
 await test("the skill gives a plain way for every kind of source and says how many read it", () => {

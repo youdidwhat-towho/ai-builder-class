@@ -27,8 +27,10 @@ shows the source was read and checked.
 Everything runs in this one chat. Nothing needs another program running, a
 paid service, or a login.
 
-**Where to stop.** "Grab this" means GRAB only: stop after the manifest and
-say it is captured. "Study <name>" on something already grabbed starts where
+**Where to stop.** "Grab this" means GRAB only: after the manifest, write a
+short `START-HERE.md` (title, link, date, status **captured**, what was not
+read) and its line in `reference/learning/INDEX.md`, then stop and say it is
+captured. "Study <name>" on something already grabbed starts where
 its start page says it stands. Anything else ("grab learn study", "study
 this" with a new source) runs all three. Each time a step finishes, change
 the status on the start page and in `INDEX.md` to match.
