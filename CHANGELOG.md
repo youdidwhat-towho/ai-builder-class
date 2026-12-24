@@ -1,5 +1,28 @@
 # Changes
 
+## 3.11.0 (2026-12-24)
+
+**Grab, learn, study.** A new skill turns a source into knowledge you can ask.
+Update with "update my class skills", then quit Claude fully and open it again.
+
+Say `grab learn study` and hand it a web page, a PDF, a YouTube video, a
+folder of files, or pasted text. It does three things, in order:
+
+- **Grab:** captures all of it into your vault under
+  `reference/learning/<name>/`, and writes a manifest that counts every part,
+  marks the almost empty ones, and lists anything it could not read.
+- **Learn:** files it as answer cards, one per job, each quoting the source,
+  and a `START-HERE.md` page that sends each question to its card.
+- **Study:** reads every word and writes a mind map, a playbook, the gaps,
+  where the source is wrong, and sourced answers to the questions a person
+  would ask. A script checks every quote on the cards against the source.
+
+It needs nothing you do not already have. A web page, a PDF on a Mac, a
+folder and pasted text are read with no extra tools. For a YouTube video you
+paste the transcript; the free tool yt-dlp can fetch it instead. Courses
+behind a login are not in this version. The study says it had one reader,
+and offers a second read at the end. `docs/grab-learn-study.md` has it all.
+
 ## 3.10.0 (2026-12-22)
 
 A chat can end any way it likes now, and what mattered is still there. Update

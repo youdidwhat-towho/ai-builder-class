@@ -14,10 +14,10 @@ Nothing here is a demo. It all runs.
 |---|---|
 | `plugins/second-brain/` | The plugin: skills, the parts that run on their own, and the vault it creates for you. Route A below. |
 | `vault-starter/` | The same vault, for the zip route. A working Obsidian vault, not an empty template. General on purpose: no industry, no vendors. |
-| `claude-config/skills/` | The same skills as the plugin, for the zip route. Onboarding, capture, intake, checkpoint, tldr, end of day, maintain, week review, coaching, updates, and for big decisions the Council and the Algorithm. |
+| `claude-config/skills/` | The same skills as the plugin, for the zip route. Onboarding, capture, intake, checkpoint, tldr, end of day, maintain, week review, coaching, updates, grab-learn-study for turning a source into answer cards and a study, and for big decisions the Council and the Algorithm. |
 | `claude-config/commands/` | Slash commands. Start with `/pickup`. |
 | `claude-config/settings.example.json` | A working hook, with notes on what hooks are for. |
-| `docs/` | Read `first-hour.md` first. `council-and-algorithm.md` covers the two decision skills. |
+| `docs/` | Read `first-hour.md` first. `council-and-algorithm.md` covers the two decision skills. `grab-learn-study.md` covers turning a course, video, PDF or page into knowledge you can ask. |
 | `client-addons/` | Not shipped. The pattern for building somebody's industry layer at install, plus one worked example. |
 | `UPDATE.md` | How to get updates later. No GitHub account needed. |
 | `scripts/` | `build-zip.sh` builds the zip route's files; `check-parity.sh` proves both routes ship the same kit. |
@@ -187,6 +187,7 @@ you can read it.
 | `connect-backup` | "connect my backup". Once, at install. Five minutes and a free GitHub account. |
 | `council` | "council: should I ...". Several AI advisors argue a big decision from different sides. `--extended` for eight. |
 | `the-algorithm` | "run the algorithm on this", "what can we cut". Cuts a plan down to what survives. |
+| `grab-learn-study` | "grab learn study" with a link, a PDF, a video, a folder or a paste. Captures all of it into your vault, files it as answer cards with a start page, and studies it: mind map, playbook, gaps, where the source is wrong. See `docs/grab-learn-study.md`. |
 
 Nothing in that list assumes an industry or a piece of software. Whatever you
 actually do for a living gets added on top, at install, built around the tools

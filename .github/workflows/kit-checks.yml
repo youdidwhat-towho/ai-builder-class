@@ -51,3 +51,5 @@ jobs:
         run: node -p "process.platform + ' ' + process.arch + ', Node ' + process.version"
       - name: Memory tests
         run: node scripts/test-memory.mjs
+      - name: Grab, learn, study tests
+        run: node scripts/test-study.mjs

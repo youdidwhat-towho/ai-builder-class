@@ -81,7 +81,7 @@ pick `second-brain`, and choose **Update now**. That is clicking, not pasting.
 
 Then the stale-copy check. For each skill folder the plugin ships
 (`capture`, `checkpoint`, `coaching-callouts`, `connect-backup`, `council`,
-`end-of-day`, `google`, `import-notes`, `intake`, `maintain`,
+`end-of-day`, `google`, `grab-learn-study`, `import-notes`, `intake`, `maintain`,
 `second-brain-onboarding`, `the-algorithm`, `tldr`, `update-kit`,
 `week-review`), look for a folder of the same name in their skills folder.
 Each one you find is an old copy that will never update. **Do not delete

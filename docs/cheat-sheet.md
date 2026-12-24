@@ -22,6 +22,7 @@ Keep this open during class. One page, nothing else to memorize.
 | Turn down the coaching | `fewer callouts` |
 | Argue out a big decision | `council: should I ...` |
 | Cut a plan down | `run the algorithm on this` |
+| Learn from a link, PDF, video or folder | `grab learn study` then the link or file |
 | Get the newest skills | `update my class skills` |
 
 ---
