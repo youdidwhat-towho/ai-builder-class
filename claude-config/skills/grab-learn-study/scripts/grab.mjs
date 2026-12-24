@@ -132,6 +132,9 @@ const inKeyFolder = (file) => {
 const KEY_TEXT = /-----BEGIN [A-Z ]*PRIVATE KEY-----|\bAKIA[0-9A-Z]{16}\b|\bgh[pousr]_[A-Za-z0-9]{30,}\b|\bxox[abprs]-[A-Za-z0-9-]{10,}\b|\bsk-[A-Za-z0-9_-]{20,}\b|\bAIza[0-9A-Za-z_-]{35}\b/;
 export const looksLikeKeyFile = (file) => KEY_NAMES.some((r) => r.test(path.basename(file))) || inKeyFolder(file);
 export const holdsAKey = (text) => KEY_TEXT.test(text);
+// Public web pages often carry a site's own public browser key (a map, a payment form); only a private key block counts there.
+const PRIVATE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----/;
+export const holdsAPrivateKey = (text) => PRIVATE_KEY.test(text);
 const KEY_NOTE = "it holds something that looks like a private key or an access key, so it was not copied";
 
 // ---------- reading text files in whatever encoding they were saved in ----------
@@ -454,15 +457,16 @@ async function grabPdf(src, corpus, wanted, bytes) {
     }
     const got = pdfPages(file);
     const text = got ? got.pages.map((p, i) => `=== page ${i + 1} ===\n${p.trim()}`).join("\n\n") : "";
-    if (got && holdsAKey(text)) throw new NeedsPlainWay(`the PDF was left out: ${KEY_NOTE}.`, { note: KEY_NOTE, method: "left out" });
+    if (got && (web ? holdsAPrivateKey(text) : holdsAKey(text))) throw new NeedsPlainWay(`the PDF was left out: ${KEY_NOTE}.`, { note: KEY_NOTE, method: "left out" });
     const keepRaw = () => web && safeWrite(path.join(safeDir(corpus, "sources", "raw"), `${name}.pdf`), fs.readFileSync(file));
     if (!got || countWords(text) < SHELL_WORDS) {
       const prev = readLog(corpus).find((e) => e.id === id && e.file);
+      const there = prev?.file || (fs.existsSync(path.join(corpus, "sources", `${name}.txt`)) && `sources/${name}.txt`);
       if (!prev) keepRaw();
       throw new NeedsPlainWay(
         `${got ? "This PDF has almost no text in it; it may be scanned pages." : "No PDF reader on this computer."} ` +
-          (prev
-            ? `The earlier capture, ${prev.file}, was kept. `
+          (there
+            ? `${there} is already there and was kept as it is; run measure. `
             : `Plain way: read ${web ? `sources/raw/${name}.pdf` : "the PDF"} yourself with your file reading tool, a few pages at a time, and write what each page says, ` +
               `word for word, to sources/${name}.txt. Its first line is "Source: ${origin}", its second "Read by: Claude, from the PDF", ` +
               'then a blank line, then each page with a line "=== page N ===" before it. Then run measure. ') +
@@ -498,12 +502,12 @@ async function grabPage(url, corpus, wanted) {
       const kind = type.split(";")[0] || "file of no stated kind";
       throw new NeedsPlainWay(`the link is a ${kind}, not a page or text this can read. Plain way: download it and add it as a file.`, { note: `a ${kind}, not a page` });
     }
-    if (holdsAKey(text)) throw new NeedsPlainWay(`the link was left out: ${KEY_NOTE}.`, { note: KEY_NOTE, method: "left out" });
+    if (holdsAPrivateKey(text)) throw new NeedsPlainWay(`the link was left out: ${KEY_NOTE}.`, { note: KEY_NOTE, method: "left out" });
     const name = nameFor(corpus, id, wanted || slugify(path.basename(pathname).replace(/\.[^.]+$/, ""), slugify(new URL(url).host)));
     return save(corpus, name, ".txt", header({ Source: finalUrl, Captured: today() }) + text, { id, origin, method: "plain text from the web, as it is", note: badChars(text) });
   }
   const html = await r.text();
-  if (holdsAKey(html)) throw new NeedsPlainWay(`the page was left out: ${KEY_NOTE}.`, { note: KEY_NOTE, method: "left out" });
+  if (holdsAPrivateKey(html)) throw new NeedsPlainWay(`the page was left out: ${KEY_NOTE}.`, { note: KEY_NOTE, method: "left out" });
   const { title, text, kept } = htmlToText(html);
   const name = nameFor(corpus, id, wanted || slugify(title || pathname, slugify(new URL(url).host)));
   const links = sameSiteLinks(html, r.url || url);
@@ -513,11 +517,12 @@ async function grabPage(url, corpus, wanted) {
     safeWrite(path.join(raw, `${name}.links.txt`), links.length ? links.join("\n") + "\n" : "");
   };
   if (countWords(text) < SHELL_WORDS) {
+    const there = prev?.file || (fs.existsSync(path.join(corpus, "sources", `${name}.txt`)) && `sources/${name}.txt`);
     if (!prev) keepRaw();
     throw new NeedsPlainWay(
       "the page has almost no text until a browser runs it. " +
-        (prev
-          ? `The earlier capture, ${prev.file}, was kept as it is. If the page really changed, save its new text as sources/${name}-new.txt with the line "Source: ${origin}" at the top.`
+        (there
+          ? `${there} is already there and was kept as it is. If the page really changed, save its new text as sources/${name}-new.txt with the line "Source: ${origin}" at the top.`
           : `Plain way: use your own web page reading tool on it, or ask the person to open it, select all, copy and paste it here; save that as sources/${name}.txt with the line "Source: ${origin}" at the top.`),
       { note: "the page has almost no text without a browser", base: name }
     );
@@ -557,10 +562,11 @@ async function grabYouTube(url, corpus, wanted) {
   const id = sourceId(url);
   const origin = safeUrl(url);
   const pasteName = `${wanted || "video"}-transcript`;
-  const plain =
-    "Plain way: ask the person to open the video on YouTube, click ...more under the title, then Show transcript, select " +
-    `the transcript text, copy it and paste it here. Save it, timestamps and all, as sources/${pasteName}.txt with ` +
-    `"Source: ${origin}" as the first line, then run measure.`;
+  const plain = fs.existsSync(path.join(corpus, "sources", `${pasteName}.txt`))
+    ? `sources/${pasteName}.txt is already there and was kept as it is; run measure.`
+    : "Plain way: ask the person to open the video on YouTube, click ...more under the title, then Show transcript, select " +
+      `the transcript text, copy it and paste it here. Save it, timestamps and all, as sources/${pasteName}.txt with ` +
+      `"Source: ${origin}" as the first line, then run measure.`;
   const tool = findTool("yt-dlp");
   if (!tool)
     throw new NeedsPlainWay(`YouTube does not hand captions to plain programs any more. ${plain} Better tool, free and optional: yt-dlp. With their yes you can install it, then run this again.`, {

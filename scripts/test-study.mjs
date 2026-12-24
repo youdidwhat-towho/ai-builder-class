@@ -611,7 +611,7 @@ await test("grab: a refresh that fails leaves the last good page and its links; 
     await run(GRAB, [`${base}/p`, corpus, "--name", "guide"]);
     mode = "loading";
     const r = await run(GRAB, [`${base}/p`, corpus, "--name", "guide"]);
-    assert(r.status === 3 && /earlier capture/.test(r.out), r.out);
+    assert(r.status === 3 && /sources\/guide\.txt is already there and was kept/.test(r.out), r.out);
     assert(fs.readFileSync(path.join(corpus, "sources", "raw", "guide.html"), "utf8") === good, "the last good raw page was overwritten");
     assert(fs.readFileSync(path.join(corpus, "sources", "raw", "guide.links.txt"), "utf8").includes("/next"), "links emptied");
     for (let i = 0; i < 3; i++) await run(GRAB, [`${base}/thin`, corpus]);
@@ -639,6 +639,31 @@ await test("grab: a failed link is not hidden by a different, captured link that
     await run(GRAB, [`${base}/g?code=bad`, corpus]);
     const man = fs.readFileSync(path.join(corpus, "manifest.md"), "utf8");
     assert(/not read yet, or left out: 1/.test(man) && /NOT READ/.test(man), man);
+  } finally {
+    server.close();
+  }
+});
+
+/* ---------- from the fourth read ---------- */
+
+await test("quote check: 5 cups is not .5 cups", async (dir) => {
+  put(dir, "sources/r.txt", "Add .5 cups of milk.\n");
+  put(dir, "cards/a.md", '"5 cups of milk" (`sources/r.txt`)\n');
+  const r = await run(QUOTES, [dir]);
+  assert(r.status === 1, r.out);
+});
+
+await test("grab: trying a thin page again after its text was pasted by hand never says to save over that file", async (dir) => {
+  const server = http.createServer((req, res) => (res.writeHead(200, { "content-type": "text/html" }), res.end("<html><head><title>App</title></head><body>Loading...</body></html>")));
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const corpus = path.join(dir, "s");
+    await run(GRAB, [`${base}/app`, corpus, "--name", "app"]);
+    put(corpus, "sources/app.txt", `Source: ${base}/app\n\n${words(80)}\n`);
+    const r = await run(GRAB, [`${base}/app`, corpus, "--name", "app"]);
+    assert(r.status === 3 && /sources\/app\.txt is already there and was kept/.test(r.out) && !/save that as sources\/app\.txt/.test(r.out), r.out);
+    assert(fs.readFileSync(path.join(corpus, "sources", "app.txt"), "utf8").includes("water79"), "the pasted text changed");
   } finally {
     server.close();
   }

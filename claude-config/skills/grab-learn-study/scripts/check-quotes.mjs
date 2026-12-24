@@ -77,7 +77,7 @@ export function found(quote, text) {
       const after = text[end] || "";
       if (WORDCH.test(a) && WORDCH.test(before)) return false;
       if (WORDCH.test(z) && WORDCH.test(after)) return false;
-      if (D.test(a) && /[.,/]/.test(before) && D.test(text[k - 2] || "")) return false;
+      if (D.test(a) && (before === "." || (/[,/]/.test(before) && D.test(text[k - 2] || "")))) return false;
       if (D.test(a) && /[-\u2212]/.test(before) && !WORDCH.test(text[k - 2] || "")) return false;
       if (D.test(z) && /[.,/]/.test(after) && D.test(text[end + 1] || "")) return false;
       return true;
