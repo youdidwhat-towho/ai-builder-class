@@ -72,6 +72,15 @@ end Claude offers a second read: a fresh Claude chat that reads the source
 first and then grades the study, or another AI you already use. That second
 one sends the source to that company, so it is your call.
 
+## What leaves your computer
+
+Fetching the source, and web searches for the general facts the study
+checks. If the source is private (your own notes, a client's files), Claude
+asks before searching anything about it. Files that look like keys or
+passwords are never copied into a study, and tokens are taken out of any
+link it saves. The study lives in your vault, so it is backed up like any
+other note.
+
 ## What it does not do
 
 It does not decide what to do with what you learned. Whether to try it, keep

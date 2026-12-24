@@ -64,16 +64,15 @@ const PAGE = `<!doctype html><html><head><title>Storing Water &amp; Food</title>
 <p>${words(120, "detail")}</p><a href="https://elsewhere.example/x">Other site</a></main>
 <footer>Copyright footer</footer></body></html>`;
 
-/** A one page PDF with real text, built by hand so the test needs no files. */
-function makePdf(lines) {
-  const stream = `BT /F1 11 Tf 14 TL 50 760 Td ${lines.map((l) => `(${l}) Tj T*`).join(" ")} ET`;
-  const objs = [
-    "<</Type/Catalog/Pages 2 0 R>>",
-    "<</Type/Pages/Kids[3 0 R]/Count 1>>",
-    "<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>",
-    `<</Length ${stream.length}>>\nstream\n${stream}\nendstream`,
-    "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
-  ];
+/** A PDF with real text, one array of lines per page, built by hand so the test needs no files. */
+function makePdf(...pages) {
+  const n = pages.length;
+  const objs = ["<</Type/Catalog/Pages 2 0 R>>", `<</Type/Pages/Kids[${pages.map((_, i) => `${4 + 2 * i} 0 R`).join(" ")}]/Count ${n}>>`, "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"];
+  pages.forEach((lines, i) => {
+    const stream = lines.length ? `BT /F1 11 Tf 14 TL 50 760 Td ${lines.map((l) => `(${l}) Tj T*`).join(" ")} ET` : "";
+    objs.push(`<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents ${5 + 2 * i} 0 R/Resources<</Font<</F1 3 0 R>>>>>>`);
+    objs.push(`<</Length ${stream.length}>>\nstream\n${stream}\nendstream`);
+  });
   let pdf = "%PDF-1.4\n";
   const at = [];
   objs.forEach((o, i) => {
@@ -115,14 +114,14 @@ await test("a web page is grabbed from a link: text saved, raw page kept, same-s
     const links = fs.readFileSync(path.join(corpus, "sources", "raw", "store-water.links.txt"), "utf8");
     assert(links.includes(`${base}/food`) && !links.includes("elsewhere.example"), links);
     const man = fs.readFileSync(path.join(corpus, "manifest.md"), "utf8");
-    assert(/`sources\/store-water.txt` .* \| content \|/.test(man), man);
+    assert(/\| sources\/store-water.txt \| .* \| content \|/.test(man), man);
 
     const missing = await run(GRAB, [`${base}/gone`, corpus]);
     assert(missing.status === 3 && /NEEDS THE PLAIN WAY: .*404.*paste/s.test(missing.out), missing.out);
     const empty = await run(GRAB, [`${base}/empty`, corpus, "--name", "app"]);
     assert(empty.status === 3 && /almost no text/.test(empty.out), empty.out);
     const man2 = fs.readFileSync(path.join(corpus, "manifest.md"), "utf8");
-    assert(/Seen but not read yet: 1/.test(man2) && /NOT READ/.test(man2), man2);
+    assert(/Seen but not read yet, or left out: 2/.test(man2) && /NOT READ/.test(man2), "both failed links must be listed:\n" + man2);
   } finally {
     server.close();
   }
@@ -143,19 +142,21 @@ await test("a folder: every file is either read or listed as not read, and every
   assert(files.includes("intro.txt") && files.includes("week-2-plan.txt") && files.includes("week-2-talk.vtt"), files.join(", "));
   const man = fs.readFileSync(path.join(corpus, "manifest.md"), "utf8");
   assert(/photo\.png .*a picture/.test(man), man);
-  assert(/`sources\/week-2-talk.vtt` .* SHELL/.test(man), "a two word caption file is not marked a shell:\n" + man);
+  assert(/\| sources\/week-2-talk.vtt \| .* SHELL/.test(man), "a two word caption file is not marked a shell:\n" + man);
   assert(!/secret/.test(man), "a hidden folder was read");
 });
 
 await test("a PDF: read with no tools on a Mac; elsewhere read or sent to the plain way, never dropped", async (dir) => {
   const lines = Array.from({ length: 12 }, (_, i) => `Line ${i} keeps one gallon of water per person per day`);
-  const pdf = put(dir, "guide.pdf", makePdf(lines));
+  const pdf = put(dir, "guide.pdf", makePdf(lines, []));
   const corpus = path.join(dir, "guide");
   const r = await run(GRAB, [pdf, corpus]);
   if (process.platform === "darwin") assert(r.status === 0, `the built-in Mac reader did not read it: ${r.out}`);
   if (r.status === 0) {
     const t = fs.readFileSync(path.join(corpus, "sources", "guide.txt"), "utf8");
     assert(t.includes("=== page 1 ===") && t.includes("Line 11 keeps one gallon"), t.slice(0, 400));
+    const man = fs.readFileSync(path.join(corpus, "manifest.md"), "utf8");
+    assert(/pages with no text .*: 2/.test(man), "a page with no text is not named:\n" + man);
   } else {
     assert(r.status === 3 && /read .* yourself .*=== page N ===/s.test(r.out), r.out);
     assert(/NOT READ/.test(fs.readFileSync(path.join(corpus, "manifest.md"), "utf8")), "not listed as not read");
@@ -236,6 +237,176 @@ await test("quote check: reads cards, study files and the start page by itself",
   put(dir, "START-HERE.md", '"Pick one accent colour" (`sources/lesson.txt`)\n');
   const r = await run(QUOTES, [dir]);
   assert(r.status === 0 && /3 of 3 quotes found/.test(r.out), r.out);
+});
+
+/* ---------- from the second read (each one a finding that was real) ---------- */
+
+await test("quote check: one good card does not carry a card with no quote", async (dir) => {
+  quoteCorpus(dir);
+  put(dir, "cards/good.md", '"Pick one accent colour" (`sources/lesson.txt`)\n');
+  put(dir, "cards/bare.md", "# A card\n\n**Answer:** made up, with no source.\n");
+  const r = await run(QUOTES, [dir]);
+  assert(r.status === 1 && /NO QUOTE: cards[\\/]bare\.md/.test(r.out), r.out);
+});
+
+await test("quote check: a card cannot cite itself, another card, or a file outside sources/", async (dir) => {
+  quoteCorpus(dir);
+  put(dir, "cards/self.md", '"an invented sentence that appears only here" (`cards/self.md`)\n');
+  put(dir, "elsewhere.txt", "an outside sentence that is real\n");
+  put(dir, "cards/out.md", '"an outside sentence that is real" (`../elsewhere.txt`)\n');
+  put(dir, "cards/abs.md", `"an outside sentence that is real" (\`${path.join(dir, "elsewhere.txt").replace(/\\/g, "/")}\`)\n`);
+  const r = await run(QUOTES, [dir]);
+  assert(r.status === 1 && (r.out.match(/NO SOURCE/g) || []).length === 3 && /0 of 3/.test(r.out), r.out);
+});
+
+await test("quote check: a number matches only as a whole number, and 4*5 is not 45", async (dir) => {
+  put(dir, "sources/price.txt", "This costs 100 dollars. The ratio is 45 to one.\n");
+  put(dir, "cards/a.md", '"This costs 10" (`sources/price.txt`)\n');
+  put(dir, "cards/b.md", '"The ratio is 4*5" (`sources/price.txt`)\n');
+  put(dir, "cards/c.md", '"..." (`sources/price.txt`)\n');
+  let r = await run(QUOTES, [dir]);
+  assert(r.status === 1 && /0 of 3/.test(r.out), `a wrong number passed:\n${r.out}`);
+  put(dir, "cards/a.md", '"costs 100" (`sources/price.txt`)\n');
+  put(dir, "cards/b.md", '"\u201cThe ratio is 45\u201d" is quoted in curly quotes: \u201cratio is 45\u201d (`sources/price.txt`)\n');
+  put(dir, "cards/c.md", '"100 dollars" `sources/price.txt`\n');
+  r = await run(QUOTES, [dir]);
+  assert(r.status === 0, `short and curly quotes should pass:\n${r.out}`);
+});
+
+await test("quote check: a pasted YouTube transcript's times do not break a quote, and a plain file name means sources/", async (dir) => {
+  put(dir, "sources/talk-transcript.txt", "Source: https://www.youtube.com/watch?v=abc\n\n0:03\nkeep one gallon of water\n0:07\nper person per day\n1:02:10\nfor three days\n");
+  put(dir, "cards/a.md", '"keep one gallon of water per person per day" (`talk-transcript.txt @ 0:03`)\n');
+  const r = await run(QUOTES, [dir]);
+  assert(r.status === 0, r.out);
+});
+
+// The rule for text that holds a key is tested on the build machine, not here: the public repo carries no key-shaped text.
+await test("grab: a file whose name says it holds keys or passwords is never opened or copied", async (dir) => {
+  const src = path.join(dir, "project");
+  put(src, "notes.txt", `${words(60)}\n`);
+  put(src, ".env", "API_KEY=abc123secret\n");
+  put(src, "server.pem", "pretend-certificate-hunter3\n");
+  put(src, "credentials.json", '{"password":"hunter2"}');
+  const corpus = path.join(dir, "study");
+  const r = await run(GRAB, [src, corpus]);
+  assert(r.status === 0, r.out);
+  const copied = fs.readdirSync(path.join(corpus, "sources")).filter((f) => f !== "raw");
+  assert(copied.length === 1 && copied[0] === "notes.txt", `copied: ${copied.join(", ")}`);
+  const everything = [...fs.readdirSync(path.join(corpus, "sources", "raw")).map((f) => fs.readFileSync(path.join(corpus, "sources", "raw", f), "utf8")), fs.readFileSync(path.join(corpus, "manifest.md"), "utf8")].join("\n");
+  assert(!/abc123secret|hunter2|hunter3/.test(everything), "key content reached the study folder");
+  assert((everything.match(/LEFT OUT/g) || []).length === 3, everything);
+});
+
+await test("grab: links keep no tokens, a plain text link is saved as it is, and a linked PDF is fetched once", async (dir) => {
+  let pdfHits = 0;
+  const pdf = makePdf(Array.from({ length: 8 }, (_, i) => `Line ${i} of the guide says to keep water for each person`));
+  const server = http.createServer((req, res) => {
+    if (req.url.startsWith("/llms.txt")) return res.writeHead(200, { "content-type": "text/plain" }), res.end(`# Docs\nA value < 5 and an upper bound > 0.\n${words(60)}\n`);
+    if (req.url.startsWith("/guide.pdf")) {
+      pdfHits++;
+      if (pdfHits > 1) return res.writeHead(429).end();
+      return res.writeHead(200, { "content-type": "application/pdf" }), res.end(pdf);
+    }
+    if (req.url.startsWith("/file.zip")) return res.writeHead(200, { "content-type": "application/zip" }), res.end("PK");
+    res.writeHead(404).end();
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const corpus = path.join(dir, "docs");
+    let r = await run(GRAB, [`${base}/llms.txt?token=SECRET123&page=2`, corpus]);
+    assert(r.status === 0, r.out);
+    const t = fs.readFileSync(path.join(corpus, "sources", "llms.txt"), "utf8");
+    assert(t.includes("A value < 5 and an upper bound > 0."), t.slice(0, 300));
+    const all = fs.readFileSync(path.join(corpus, "manifest.md"), "utf8") + t + fs.readFileSync(path.join(corpus, "sources", "raw", "grab-log.json"), "utf8");
+    assert(!all.includes("SECRET123") && all.includes("token=REMOVED") && all.includes("page=2"), all);
+    r = await run(GRAB, [`${base}/guide.pdf`, corpus]);
+    assert(pdfHits === 1, `the PDF was fetched ${pdfHits} times`);
+    assert(r.status === 0 || (process.platform !== "darwin" && r.status === 3), r.out);
+    r = await run(GRAB, [`${base}/file.zip`, corpus]);
+    assert(r.status === 3 && /application\/zip/.test(r.out), r.out);
+  } finally {
+    server.close();
+  }
+});
+
+await test("grab: a Windows UTF-16 text file is read as text, and accents in an old file survive", async (dir) => {
+  const src = path.join(dir, "in");
+  const body = `Caf\u00e9 notes ${words(40)}`;
+  put(src, "utf16.txt", "");
+  fs.writeFileSync(path.join(src, "utf16.txt"), Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(body, "utf16le")]));
+  fs.writeFileSync(path.join(src, "old.txt"), Buffer.from(`Caf\xe9 costs \x8020 ${words(55)}`, "latin1"));
+  const corpus = path.join(dir, "study");
+  const r = await run(GRAB, [src, corpus]);
+  assert(r.status === 0, r.out);
+  const u = fs.readFileSync(path.join(corpus, "sources", "utf16.txt"), "utf8");
+  assert(u.includes("Caf\u00e9 notes water0") && !u.includes("\u0000"), JSON.stringify(u.slice(0, 120)));
+  assert(g.countWords(u) === 42, `counted ${g.countWords(u)}`);
+  const o = fs.readFileSync(path.join(corpus, "sources", "old.txt"), "utf8");
+  assert(o.includes("Caf\u00e9 costs \u20ac20"), JSON.stringify(o.slice(0, 120)));
+});
+
+await test("grab: capturing the same folder twice does not double it, and a study folder inside it is not read", async (dir) => {
+  const src = path.join(dir, "course");
+  put(src, "lesson-1.txt", `${words(70)}\n`);
+  const corpus = path.join(src, "study");
+  await run(GRAB, [src, corpus]);
+  const r = await run(GRAB, [src, corpus]);
+  assert(r.status === 0 && /1 files seen, 1 read/.test(r.out), r.out);
+  const man = fs.readFileSync(path.join(corpus, "manifest.md"), "utf8");
+  assert(/Captured files with text: 1, 70 words/.test(man), man);
+});
+
+await test("grab: a pasted transcript clears the video's not read line; a captured file that goes missing is listed", async (dir) => {
+  const corpus = path.join(dir, "video");
+  const env = { ...process.env, PATH: path.join(dir, "empty-path"), Path: path.join(dir, "empty-path") };
+  await run(GRAB, ["https://www.youtube.com/watch?v=abc123", corpus, "--name", "talk"], env);
+  put(corpus, "sources/talk-transcript.txt", `Source: https://www.youtube.com/watch?v=abc123\n\n0:01\n${words(60)}\n`);
+  await run(GRAB, ["measure", corpus]);
+  let man = fs.readFileSync(path.join(corpus, "manifest.md"), "utf8");
+  assert(!/NOT READ/.test(man) && /talk-transcript.txt .* 60 \| content/.test(man), man);
+  const notes = put(dir, "notes.txt", `${words(60)}\n`);
+  await run(GRAB, [notes, corpus]);
+  fs.rmSync(path.join(corpus, "sources", "notes.txt"));
+  await run(GRAB, ["measure", corpus]);
+  man = fs.readFileSync(path.join(corpus, "manifest.md"), "utf8");
+  assert(/MISSING/.test(man), man);
+});
+
+await test("grab: refuses to write through a link that leads out of the study folder", async (dir) => {
+  const corpus = path.join(dir, "study");
+  const outside = path.join(dir, "outside");
+  fs.mkdirSync(corpus);
+  fs.mkdirSync(outside);
+  try {
+    fs.symlinkSync(outside, path.join(corpus, "sources"), process.platform === "win32" ? "junction" : "dir");
+  } catch {
+    return; // this machine will not make links without extra rights; nothing to test
+  }
+  const notes = put(dir, "notes.txt", `${words(60)}\n`);
+  const r = await run(GRAB, [notes, corpus]);
+  assert(r.status === 1 && /link to somewhere else/.test(r.out), r.out);
+  assert(!fs.readdirSync(outside).length, `wrote outside: ${fs.readdirSync(outside).join(", ")}`);
+});
+
+await test("grab: a tool sitting in the current folder is never run in place of an installed one", async (dir) => {
+  const fake = put(dir, process.platform === "win32" ? "yt-dlp.exe" : "yt-dlp", "#!/bin/sh\necho RAN > ran.txt\n");
+  fs.chmodSync(fake, 0o755);
+  const corpus = path.join(dir, "video");
+  const r = await new Promise((resolve) => {
+    const p = spawn(process.execPath, [GRAB, "https://youtu.be/abc", corpus], { cwd: dir, env: { ...process.env, PATH: ".", Path: "." } });
+    let out = "";
+    p.stdout.on("data", (d) => (out += d));
+    p.on("close", (status) => resolve({ status, out }));
+  });
+  assert(r.status === 3 && /Show transcript/.test(r.out) && !fs.existsSync(path.join(dir, "ran.txt")), r.out);
+});
+
+await test("names: Windows' reserved file names are never used; times and a mid-text Title: line count right", () => {
+  assert(g.slugify("CON") === "source-con" && g.slugify("aux") === "source-aux", g.slugify("CON"));
+  const t = "Source: x\n\nSome intro text here\nTitle: The Real Heading\n0:03\nfive words are here now";
+  assert(g.countWords(t) === 13, String(g.countWords(t)));
+  assert(g.safeUrl("https://a.example/p?sig=abc&x=1") === "https://a.example/p?sig=REMOVED&x=1", g.safeUrl("https://a.example/p?sig=abc&x=1"));
 });
 
 /* ---------- the skill's promises ---------- */
