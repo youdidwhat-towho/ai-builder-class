@@ -1,14 +1,14 @@
 ---
 name: grab-learn-study
-description: Turn any source into knowledge you can use, in three steps. GRAB captures all of it into the vault (a web page, a PDF, a YouTube video, a folder of files, or pasted text), measured. LEARN files it so a question finds its answer in one lookup (a measured manifest, one answer card per job, a start-here page). STUDY reads every word and writes a mind map, a playbook, the gaps, where the source is wrong, and sourced answers to the questions a person would ask, with every quote checked by script. Use when the user says "grab learn study", "grab this", "study this", "learn this", "file this course", "turn this into cards", "I want to really understand this", or hands over a link, a PDF, a video, a folder or a long paste they want to learn from rather than just keep. Before starting it, first say to the person, as visible text, that it runs with one AI, Claude, the normal way, with a second read only if they have another AI set up, and "I don't know how big the load is, but I imagine it's decent."
+description: Turn any source into knowledge you can use, in three steps. GRAB captures all of it into the vault (a web page, a PDF, a YouTube video, a folder of files, or pasted text), measured. LEARN files it so a question finds its answer in one lookup (a measured manifest, one answer card per job, a start-here page). STUDY reads every word and writes a mind map, a playbook, the gaps, where the source is wrong, and sourced answers to the questions a person would ask, with every quote checked by script. Use when the user says "grab learn study", "grab this", "study this", "learn this", "file this course", "turn this into cards", "I want to really understand this", or hands over a link, a PDF, a video, a folder or a long paste they want to learn from rather than just keep. Before starting it, first say to the person, as visible text, that it runs with one AI, Claude, the normal way, with a second read only if they have another AI set up on their computer, and "I don't know how big the load is, but I imagine it's decent."
 ---
 
 **Before anything else, write this to the person as your reply, word for
 word, and only then make your first tool call:**
 
-> I'll do this with one AI, me (Claude). That's the normal way, and the study will say it had one reader. If you also have another AI set up on this computer, I can ask it for a second read at the end.
+> I'll do this with one AI, me (Claude). That's the normal way, and any study will say it had one reader. If you also have another AI set up on this computer, I can ask it for a second read at the end.
 >
-> I don't know how big the load is, but I imagine it's decent: this will take a fair share of your Claude usage.
+> I don't know how big the load is, but I imagine it's decent, meaning a good share of your Claude usage.
 
 Required on every run, as visible text, not only in your thinking. These two
 lines are not narration: the vault's "do not narrate" rule does not cover

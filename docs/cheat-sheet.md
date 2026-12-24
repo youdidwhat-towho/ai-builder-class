@@ -22,7 +22,7 @@ Keep this open during class. One page, nothing else to memorize.
 | Turn down the coaching | `fewer callouts` |
 | Argue out a big decision | `council: should I ...` |
 | Cut a plan down | `run the algorithm on this` |
-| Learn from a link, PDF, video or folder | `grab learn study` then the link or file. It runs with your one AI, Claude (a second read only if you have another AI set up), and it says first: "I don't know how big the load is, but I imagine it's decent." |
+| Learn from a link, PDF, video or folder | `grab learn study` then the link or file. It runs with your one AI, Claude (a second read only if you have another AI set up on your computer), and it says first: "I don't know how big the load is, but I imagine it's decent." |
 | Get the newest skills | `update my class skills` |
 
 ---

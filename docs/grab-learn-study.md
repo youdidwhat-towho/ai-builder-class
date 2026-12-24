@@ -37,9 +37,9 @@ questions the normal way, or open `START-HERE.md`.
 
 Claude says two things first, then gets on with it:
 
-> I'll do this with one AI, me (Claude). That's the normal way, and the study will say it had one reader. If you also have another AI set up on this computer, I can ask it for a second read at the end.
+> I'll do this with one AI, me (Claude). That's the normal way, and any study will say it had one reader. If you also have another AI set up on this computer, I can ask it for a second read at the end.
 >
-> I don't know how big the load is, but I imagine it's decent: this will take a fair share of your Claude usage.
+> I don't know how big the load is, but I imagine it's decent, meaning a good share of your Claude usage.
 
 It does not wait for an answer unless the source is plainly huge, like a
 whole course or hours of video.

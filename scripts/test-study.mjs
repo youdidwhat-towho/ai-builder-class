@@ -690,14 +690,28 @@ await test("before it starts, the skill says it runs with one AI and how much us
     assert(t.includes(load), `${name} lacks his usage line`);
     assert(/one AI/.test(t) && /another AI set up/.test(t), `${name} does not say one AI, a second only if another is set up`);
   }
-  assert(/without waiting\s+for an answer/.test(skill) && /plainly\s+huge/.test(skill), "the skill could stop the run to ask");
+  const flat = (t) => t.replace(/\s+/g, " ");
+  // The opening block: the skill body above its title, after the front matter. Checked on its own, not through the description.
+  const body = skill.split(/^---$/m).slice(2).join("---");
+  const opening = body.slice(0, body.indexOf("# Grab, learn, study"));
+  const said = opening.split("\n").filter((l) => l.startsWith("> ") && l.length > 3).map((l) => l.slice(2).trim());
+  assert(said.length === 2, `the opening should quote exactly two lines, found ${said.length}`);
+  assert(said[0].startsWith("I'll do this with one AI") && /another AI set up on this computer/.test(said[0]), `readers line: ${said[0]}`);
+  assert(said[1].startsWith(load), `usage line: ${said[1]}`);
+  for (const line of said) {
+    assert(!/\?/.test(line), `the opening asks a question: ${line}`);
+    assert(!/\d|%|percent/i.test(line), `the opening gives a number: ${line}`);
+    assert(!/missing|only one|just one|limited/i.test(line), `the opening makes one AI sound like a gap: ${line}`);
+    assert(flat(docs).includes(line), `the guide does not say the same line: ${line}`);
+  }
+  assert(/without waiting\s+for an answer/.test(opening) && /plainly\s+huge/.test(opening), "the opening could stop the run to ask");
   // Started by a phrase, Claude loads the skill itself and goes straight to work, so the description has to carry the lines too.
   const description = (skill.match(/^description: (.*)$/m) || [])[1] || "";
-  assert(description.includes(load) && /one AI/.test(description), "the description does not carry the two lines");
+  assert(description.includes(load) && /one AI/.test(description) && /set up on their computer/.test(description), "the description does not carry the two lines");
   assert(!/: /.test(description), "a colon and space would break the description's YAML");
-  assert(skill.indexOf(load) < skill.indexOf("# Grab, learn, study"), "the lines are not above everything else in the skill");
-  assert(!/fresh Claude chat/.test(skill + docs), "a fresh Claude chat is still offered as a second reader");
-  assert(!/No second reader\s+checked it/.test(skill), "the readers line still sounds like something is missing");
+  assert(/set up on your computer/.test(sheet), "the cheat sheet does not say on your computer");
+  assert(!/fresh claude chat (reads|that reads|grades)/i.test(flat(skill + docs)), "a fresh Claude chat is still offered as a second reader");
+  assert(!/no second reader checked it/i.test(flat(skill)), "the readers line still sounds like something is missing");
 });
 
 await test("the skill is listed wherever the kit lists its skills", () => {
