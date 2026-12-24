@@ -34,13 +34,13 @@ const Q = `"\u201c\u201d`;
 // Any quote followed by a file name in backticks is a citation, whatever the file: one this cannot use fails, never slips by.
 const PAIR = new RegExp(
   `[${Q}]([^${Q}\\n]{1,600})[${Q}]\\s*(?:\\([^)\`]*\\)\\s*)?(?:\\(\\s*|[-:,]\\s*|in\\s+)?` +
-    "`([^`\\s]+?\\.[A-Za-z0-9]{1,5})(?::\\d+(?:-\\d+)?)?(?:\\s[^`]*)?`",
+    "`([^`]+?\\.[A-Za-z0-9]{1,5})(?::\\d+(?:-\\d+)?)?(?:\\s[^`]*)?`",
   "g"
 );
 const TIMING = /^(?:\d+\n)?[\d:.,]+ --> [\d:.,]+.*\n/gm;
 const PASTED_TIME = /^\s*\d{1,2}(?::\d{2}){1,2}\s*$/gm;
-/** A pasted transcript has a time on a line of its own, again and again; an ordinary document does not. */
-const isTranscript = (raw) => (raw.match(PASTED_TIME) || []).length >= 3;
+/** Times on lines of their own are skipped only in a file named as a transcript, the way the skill saves a pasted one. */
+const isTranscript = (file) => /transcript/i.test(path.basename(file));
 const CUT = /\s*(?:\.\.\.|…|\[\.\.\.\])\s*/;
 const WORDCH = /[\p{L}\p{N}]/u;
 
@@ -66,12 +66,21 @@ export function found(quote, text) {
   let at = 0;
   for (const piece of pieces) {
     let i = text.indexOf(piece, at);
-    // "10" is not "100", "10.95" or "10,000": a digit, or a point or comma before a digit, continues a number.
-    const joins = (a, b) => a !== undefined && b !== undefined && (WORDCH.test(a) && WORDCH.test(b) || (/\d/.test(a) && /[.,]/.test(b)) || (/[.,]/.test(a) && /\d/.test(b)));
+    // "10" is not "100", "10.95", "10,000" or "1/2", and "100" is not "-100": the number has to be whole.
+    // A point or comma counts as part of a number only when a digit follows it, so "costs 10." still holds.
+    const D = /\d/;
     const whole = (k) => {
       const end = k + piece.length;
-      return !joins(text[k - 1], piece[0]) && !(/\d/.test(piece[0]) && /[.,]/.test(text[k - 1] || "") && /\d/.test(text[k - 2] || "")) &&
-        !joins(piece[piece.length - 1], text[end]) && !(/\d/.test(piece[piece.length - 1]) && /[.,]/.test(text[end] || "") && /\d/.test(text[end + 1] || ""));
+      const a = piece[0];
+      const z = piece[piece.length - 1];
+      const before = text[k - 1] || "";
+      const after = text[end] || "";
+      if (WORDCH.test(a) && WORDCH.test(before)) return false;
+      if (WORDCH.test(z) && WORDCH.test(after)) return false;
+      if (D.test(a) && /[.,/]/.test(before) && D.test(text[k - 2] || "")) return false;
+      if (D.test(a) && /[-\u2212]/.test(before) && !WORDCH.test(text[k - 2] || "")) return false;
+      if (D.test(z) && /[.,/]/.test(after) && D.test(text[end + 1] || "")) return false;
+      return true;
     };
     while (i >= 0 && !whole(i)) i = text.indexOf(piece, i + 1);
     if (i < 0) return false;
@@ -124,7 +133,7 @@ export function check(files, base, { requireQuote = [] } = {}) {
     if (!cache.has(real)) {
       let raw = fs.readFileSync(real, "utf8").replace(/\r\n?/g, "\n");
       if (/\.(srt|vtt)$/i.test(real)) raw = raw.replace(TIMING, "");
-      if (isTranscript(raw)) raw = raw.replace(PASTED_TIME, "");
+      if (isTranscript(real)) raw = raw.replace(PASTED_TIME, "");
       cache.set(real, norm(raw));
     }
     return { text: cache.get(real) };

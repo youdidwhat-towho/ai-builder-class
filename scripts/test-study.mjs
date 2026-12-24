@@ -554,6 +554,96 @@ await test("words: a real Title: line after the capture header still counts", ()
   assert(g.countWords("Source: x\nCaptured: y\n\nTitle: The Real Heading of this\nmore words here") === 9, String(g.countWords("Source: x\nCaptured: y\n\nTitle: The Real Heading of this\nmore words here")));
 });
 
+/* ---------- from the third read ---------- */
+
+await test("quote check: a file name with a space is checked, not skipped", async (dir) => {
+  put(dir, "sources/Week 1.txt", "Water first, then food.\n");
+  put(dir, "cards/a.md", '"Water first" (`sources/Week 1.txt`)\n"Food first, then water" (`Week 1.txt @ 0:10`)\n');
+  const r = await run(QUOTES, [dir]);
+  assert(r.status === 1 && /1 of 2/.test(r.out), r.out);
+});
+
+await test("quote check: whole numbers with punctuation after them pass; a fraction or a minus sign cannot be dropped", async (dir) => {
+  put(dir, "sources/n.txt", "It costs 10. We expect 15, maybe more. Add 1/2 cup. A loss of -100 dollars.\n");
+  put(dir, "cards/a.md", '"It costs 10" (`sources/n.txt`)\n"We expect 15" (`sources/n.txt`)\n');
+  let r = await run(QUOTES, [dir]);
+  assert(r.status === 0, r.out);
+  put(dir, "cards/a.md", '"Add 1 cup" (`sources/n.txt`)\n"Add 1" (`sources/n.txt`)\n"100 dollars" (`sources/n.txt`)\n');
+  r = await run(QUOTES, [dir]);
+  assert(r.status === 1 && /0 of 3/.test(r.out), r.out);
+});
+
+await test("quote check: times are skipped in a file named as a transcript, never in a timetable", async (dir) => {
+  put(dir, "sources/talk-transcript.txt", "0:01\nkeep one gallon\n0:04\nper person\n");
+  put(dir, "sources/timetable.txt", "Doors open at\n9:00\nthen talks at\n9:30\nand lunch at\n12:30\nin the hall.\n");
+  put(dir, "cards/a.md", '"keep one gallon per person" (`sources/talk-transcript.txt`)\n');
+  put(dir, "cards/b.md", '"Doors open at then talks at" (`sources/timetable.txt`)\n');
+  const r = await run(QUOTES, [dir]);
+  assert(r.status === 1 && /1 of 2/.test(r.out) && /timetable/.test(r.out), r.out);
+});
+
+await test("grab: a pasted transcript with no blank line after Source: counts all its words and clears the video's line", async (dir) => {
+  assert(g.countWords(`Source: https://x.example/v\n${words(60)}`) === 60, String(g.countWords(`Source: https://x.example/v\n${words(60)}`)));
+  const corpus = path.join(dir, "v");
+  const env = { ...process.env, PATH: path.join(dir, "empty-path"), Path: path.join(dir, "empty-path") };
+  await run(GRAB, ["https://www.youtube.com/watch?v=zzz", corpus, "--name", "talk"], env);
+  put(corpus, "sources/talk-transcript.txt", `Source: https://www.youtube.com/watch?v=zzz\n0:01\n${words(60)}\n`);
+  await run(GRAB, ["measure", corpus]);
+  const man = fs.readFileSync(path.join(corpus, "manifest.md"), "utf8");
+  assert(!/NOT READ/.test(man) && /\| 60 \| content/.test(man), man);
+});
+
+await test("grab: a refresh that fails leaves the last good page and its links; a thin page tried again keeps one name; generic downloads are looked at", async (dir) => {
+  let mode = "good";
+  const good = `<html><head><title>Guide</title></head><body><main><p>${words(120)}</p><a href="/next">next</a></main></body></html>`;
+  const pdf = makePdf(Array.from({ length: 8 }, (_, i) => `Line ${i} of the guide says to keep water for each person`));
+  const server = http.createServer((req, res) => {
+    if (req.url.startsWith("/p")) return res.writeHead(200, { "content-type": "text/html" }), res.end(mode === "good" ? good : "<html><body>Loading...</body></html>");
+    if (req.url.startsWith("/thin")) return res.writeHead(200, { "content-type": "text/html" }), res.end("<html><body>Loading...</body></html>");
+    if (req.url.startsWith("/doc")) return res.writeHead(200, { "content-type": "application/octet-stream" }), res.end(pdf);
+    if (req.url.startsWith("/notes.md")) return res.writeHead(200, { "content-type": "application/octet-stream" }), res.end(`# Notes\n${words(60)}\n`);
+    res.writeHead(404).end();
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const corpus = path.join(dir, "s");
+    await run(GRAB, [`${base}/p`, corpus, "--name", "guide"]);
+    mode = "loading";
+    const r = await run(GRAB, [`${base}/p`, corpus, "--name", "guide"]);
+    assert(r.status === 3 && /earlier capture/.test(r.out), r.out);
+    assert(fs.readFileSync(path.join(corpus, "sources", "raw", "guide.html"), "utf8") === good, "the last good raw page was overwritten");
+    assert(fs.readFileSync(path.join(corpus, "sources", "raw", "guide.links.txt"), "utf8").includes("/next"), "links emptied");
+    for (let i = 0; i < 3; i++) await run(GRAB, [`${base}/thin`, corpus]);
+    const thin = fs.readdirSync(path.join(corpus, "sources", "raw")).filter((f) => f.endsWith(".html") && f !== "guide.html");
+    assert(thin.length === 1, `thin page files: ${thin.join(", ")}`);
+    let r2 = await run(GRAB, [`${base}/notes.md`, corpus]);
+    assert(r2.status === 0, r2.out);
+    r2 = await run(GRAB, [`${base}/doc`, corpus]);
+    assert(r2.status === 0 || (process.platform !== "darwin" && r2.status === 3), r2.out);
+  } finally {
+    server.close();
+  }
+});
+
+await test("grab: a failed link is not hidden by a different, captured link that looks the same once its token is removed", async (dir) => {
+  const server = http.createServer((req, res) => {
+    if (req.url.startsWith("/g?code=good")) return res.writeHead(200, { "content-type": "text/html" }), res.end(`<html><body><main><p>${words(120)}</p></main></body></html>`);
+    res.writeHead(404).end();
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const corpus = path.join(dir, "s");
+    await run(GRAB, [`${base}/g?code=good`, corpus]);
+    await run(GRAB, [`${base}/g?code=bad`, corpus]);
+    const man = fs.readFileSync(path.join(corpus, "manifest.md"), "utf8");
+    assert(/not read yet, or left out: 1/.test(man) && /NOT READ/.test(man), man);
+  } finally {
+    server.close();
+  }
+});
+
 /* ---------- the skill's promises ---------- */
 
 await test("the skill gives a plain way for every kind of source and says how many read it", () => {

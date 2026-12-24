@@ -53,10 +53,11 @@ const WIN = process.platform === "win32";
 
 /** Cannot be done here; the message says the plain way. `note` goes in the manifest. */
 export class NeedsPlainWay extends Error {
-  constructor(message, { note, method = "not read yet" } = {}) {
+  constructor(message, { note, method = "not read yet", base } = {}) {
     super(message);
     this.note = note;
     this.method = method;
+    this.base = base;
   }
 }
 
@@ -84,12 +85,13 @@ export function slugify(s, fallback = "source") {
 /** Words of real content: not the capture header at the top, not caption or transcript times. */
 export function countWords(text) {
   let lines = String(text).replace(/\r\n?/g, "\n").split("\n");
-  if (/^(WEBVTT|(NOTE )?(Source|Title|Captured|Read by|Kept): )/.test(lines[0] || "")) {
-    let i = 0;
-    while (i < lines.length && lines[i].trim() !== "") i++;
-    if (/^WEBVTT/.test(lines[0])) while (i < lines.length && /^(\s*|NOTE .*)$/.test(lines[i])) i++;
-    lines = lines.slice(i);
-  }
+  let i = 0;
+  if (/^WEBVTT/.test(lines[0] || "")) i = 1;
+  while (i < lines.length && !lines[i].trim() && i < 3) i++;
+  const top = i;
+  while (i < lines.length && /^(NOTE )?(Source|Title|Captured|Read by|Kept): /.test(lines[i])) i++;
+  if (i > top) while (i < lines.length && !lines[i].trim()) i++;
+  lines = lines.slice(i);
   const body = lines
     .join("\n")
     .replace(/^(?:\d+\s*\n)?[\d:.,]+ --> [\d:.,]+.*$/gm, "")
@@ -106,7 +108,7 @@ export function safeUrl(u) {
     url.password = "";
     url.hash = "";
     for (const k of [...url.searchParams.keys()])
-      if (/token|key|sig|signature|auth|session|passw|secret|code|access|expires|policy|credential|jwt/i.test(k)) url.searchParams.set(k, "REMOVED");
+      if (/token|key|sig|signature|auth|session|passw|pwd|^pw$|^pin$|otp|secret|code|access|expires|policy|credential|jwt/i.test(k)) url.searchParams.set(k, "REMOVED");
     return url.href;
   } catch {
     return String(u);
@@ -125,7 +127,7 @@ const KEY_DIRS = new Set([".ssh", ".aws", ".gnupg", ".secrets", ".kube", ".docke
 const KEY_CONFIG = new Set(["gh", "gws", "gcloud", "op", "hub"]);
 const inKeyFolder = (file) => {
   const segs = path.resolve(file).split(/[\\/]/).slice(0, -1).map((x) => x.toLowerCase());
-  return segs.some((x, i) => KEY_DIRS.has(x) || (x === ".config" && KEY_CONFIG.has(segs[i + 1])));
+  return segs.some((x, i) => KEY_DIRS.has(x) || (x === ".config" && (KEY_CONFIG.has(segs[i + 1]) || /^gws-/.test(segs[i + 1] || ""))));
 };
 const KEY_TEXT = /-----BEGIN [A-Z ]*PRIVATE KEY-----|\bAKIA[0-9A-Z]{16}\b|\bgh[pousr]_[A-Za-z0-9]{30,}\b|\bxox[abprs]-[A-Za-z0-9-]{10,}\b|\bsk-[A-Za-z0-9_-]{20,}\b|\bAIza[0-9A-Za-z_-]{35}\b/;
 export const looksLikeKeyFile = (file) => KEY_NAMES.some((r) => r.test(path.basename(file))) || inKeyFolder(file);
@@ -150,9 +152,13 @@ export function decodeText(buf) {
 
 // Old Windows text (windows-1252). Done by hand: some Node versions read it as Latin-1, which loses the euro sign and curly quotes.
 const CP1252 = "\u20ac\u0081\u201a\u0192\u201e\u2026\u2020\u2021\u02c6\u2030\u0160\u2039\u0152\u008d\u017d\u008f\u0090\u2018\u2019\u201c\u201d\u2022\u2013\u2014\u02dc\u2122\u0161\u203a\u0153\u009d\u017e\u0178";
-const decode1252 = (buf) => Array.from(buf, (b) => (b >= 0x80 && b <= 0x9f ? CP1252[b - 0x80] : String.fromCharCode(b))).join("");
+function decode1252(buf) {
+  const out = new Uint16Array(buf.length);
+  for (let i = 0; i < buf.length; i++) out[i] = buf[i] >= 0x80 && buf[i] <= 0x9f ? CP1252.charCodeAt(buf[i] - 0x80) : buf[i];
+  return new TextDecoder("utf-16le").decode(out);
+}
 const readText = (file) => decodeText(fs.readFileSync(file));
-const looksBinary = (text) => text.includes("\u0000") || (text.match(/\uFFFD/g) || []).length > Math.max(10, text.length / 50);
+const looksBinary = (text) => /[\u0000-\u0008\u000e-\u001a]/.test(text) || (text.match(/\uFFFD/g) || []).length > Math.max(10, text.length / 50);
 const badChars = (text) => (/\uFFFD/.test(text) ? "some characters could not be read" : undefined);
 
 // ---------- web pages ----------
@@ -252,15 +258,15 @@ function safeDir(corpus, ...parts) {
 }
 /** Replace a file in one step, keeping its permissions; never through a link. */
 function safeWrite(file, data) {
-  let mode = 0o644;
+  let mode = null;
   if (fs.existsSync(file)) {
     const st = fs.lstatSync(file);
     if (st.isSymbolicLink()) throw new Error(`${file} is a link to somewhere else; refusing to write through it`);
     mode = st.mode & 0o777;
   }
   const tmp = `${file}.tmp-${process.pid}-${crypto.randomBytes(4).toString("hex")}`;
-  fs.writeFileSync(tmp, data, { flag: "wx", mode });
-  fs.chmodSync(tmp, mode);
+  fs.writeFileSync(tmp, data, { flag: "wx", mode: mode ?? 0o666 });
+  if (mode !== null) fs.chmodSync(tmp, mode);
   fs.renameSync(tmp, file);
 }
 
@@ -299,13 +305,13 @@ function recordSuccess(corpus, rec) {
   writeLog(corpus, log);
 }
 /** A failure never wipes a good capture of the same source: it is noted beside it. */
-function recordFailure(corpus, { id, origin, method = "not read yet", note }) {
+function recordFailure(corpus, { id, origin, method = "not read yet", note, base }) {
   const log = readLog(corpus);
   const prev = log.find((e) => e.id === id);
   if (prev && prev.file) prev.lastFailure = `${today()}: ${note || "the refresh failed"}`;
   else {
     const i = log.indexOf(prev);
-    const rec = { id, origin, method, note, captured: today() };
+    const rec = { id, origin, method, note, ...(base ? { base } : {}), captured: today() };
     if (i >= 0) log[i] = rec;
     else log.push(rec);
   }
@@ -316,7 +322,7 @@ export const sourceId = (src) => sha(/^https?:/i.test(src) ? String(src) : path.
 
 function freeName(corpus, base, exts) {
   const dir = path.join(corpus, "sources");
-  const taken = new Set(readLog(corpus).filter((e) => e.file).map((e) => path.basename(e.file).replace(/\.[^.]+$/, "")));
+  const taken = new Set(readLog(corpus).flatMap((e) => (e.file ? [path.basename(e.file).replace(/\.[^.]+$/, "")] : e.base ? [e.base] : [])));
   for (let i = 1; ; i++) {
     const b = i === 1 ? base : `${base}-${i}`;
     if (taken.has(b)) continue;
@@ -325,8 +331,8 @@ function freeName(corpus, base, exts) {
 }
 /** The base name for a source: the same one again when this exact source was captured before. */
 function nameFor(corpus, id, wanted) {
-  const prev = readLog(corpus).find((e) => e.id === id && e.file);
-  if (prev) return path.basename(prev.file).replace(/\.[^.]+$/, "");
+  const prev = readLog(corpus).find((e) => e.id === id && (e.file || e.base));
+  if (prev) return prev.file ? path.basename(prev.file).replace(/\.[^.]+$/, "") : prev.base;
   return freeName(corpus, wanted, [".txt", ".vtt", ".srt", ".html", ".pdf", ".links.txt"]);
 }
 
@@ -431,31 +437,47 @@ export function pdfPages(file) {
   return null;
 }
 
-async function grabPdf(src, corpus, wanted, response) {
+/** A PDF from a file, a link, or bytes already downloaded. Nothing reaches the study folder until it is read and checked. */
+async function grabPdf(src, corpus, wanted, bytes) {
   const id = sourceId(src);
-  const origin = /^https?:/i.test(src) ? safeUrl(src) : src;
+  const web = /^https?:/i.test(src);
+  const origin = web ? safeUrl(src) : src;
   const name = nameFor(corpus, id, wanted);
   let file = src;
-  if (/^https?:/i.test(src)) {
-    const r = response || (await fetchIt(src));
-    file = path.join(safeDir(corpus, "sources", "raw"), `${name}.pdf`);
-    safeWrite(file, Buffer.from(await r.arrayBuffer()));
+  let tmp = null;
+  try {
+    if (web) {
+      const data = bytes || Buffer.from(await (await fetchIt(src)).arrayBuffer());
+      tmp = fs.mkdtempSync(path.join(os.tmpdir(), "grab-pdf-"));
+      file = path.join(tmp, "download.pdf");
+      fs.writeFileSync(file, data);
+    }
+    const got = pdfPages(file);
+    const text = got ? got.pages.map((p, i) => `=== page ${i + 1} ===\n${p.trim()}`).join("\n\n") : "";
+    if (got && holdsAKey(text)) throw new NeedsPlainWay(`the PDF was left out: ${KEY_NOTE}.`, { note: KEY_NOTE, method: "left out" });
+    const keepRaw = () => web && safeWrite(path.join(safeDir(corpus, "sources", "raw"), `${name}.pdf`), fs.readFileSync(file));
+    if (!got || countWords(text) < SHELL_WORDS) {
+      const prev = readLog(corpus).find((e) => e.id === id && e.file);
+      if (!prev) keepRaw();
+      throw new NeedsPlainWay(
+        `${got ? "This PDF has almost no text in it; it may be scanned pages." : "No PDF reader on this computer."} ` +
+          (prev
+            ? `The earlier capture, ${prev.file}, was kept. `
+            : `Plain way: read ${web ? `sources/raw/${name}.pdf` : "the PDF"} yourself with your file reading tool, a few pages at a time, and write what each page says, ` +
+              `word for word, to sources/${name}.txt. Its first line is "Source: ${origin}", its second "Read by: Claude, from the PDF", ` +
+              'then a blank line, then each page with a line "=== page N ===" before it. Then run measure. ') +
+          "Better tool, free and optional: pdftotext.",
+        { note: got ? "the PDF has almost no text, it may be scanned pictures" : "no PDF reader on this computer", base: name }
+      );
+    }
+    const blank = got.pages.map((p, i) => (countWords(p) < 5 ? i + 1 : 0)).filter(Boolean);
+    const note = blank.length ? `pages with no text (pictures? look at them): ${blank.join(", ")}` : undefined;
+    const out = save(corpus, name, ".txt", header({ Source: origin, Captured: today(), "Read by": got.how }) + text, { id, origin, method: got.how, note });
+    keepRaw();
+    return out;
+  } finally {
+    if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
   }
-  const got = pdfPages(file);
-  const text = got ? got.pages.map((p, i) => `=== page ${i + 1} ===\n${p.trim()}`).join("\n\n") : "";
-  if (!got || countWords(text) < SHELL_WORDS) {
-    throw new NeedsPlainWay(
-      `${got ? "This PDF has almost no text in it; it may be scanned pages." : "No PDF reader on this computer."} ` +
-        "Plain way: read the PDF yourself with your file reading tool, a few pages at a time, and write what each page says, " +
-        `word for word, to sources/${name}.txt. Its first line is "Source: ${origin}", its second "Read by: Claude, from the PDF", ` +
-        'then a blank line, then each page with a line "=== page N ===" before it. Then run measure. Better tool, free and optional: pdftotext.',
-      { note: got ? "the PDF has almost no text, it may be scanned pictures" : "no PDF reader on this computer" }
-    );
-  }
-  if (holdsAKey(text)) throw new NeedsPlainWay(`${path.basename(file)} was left out: ${KEY_NOTE}.`, { note: KEY_NOTE, method: "left out" });
-  const blank = got.pages.map((p, i) => (countWords(p) < 5 ? i + 1 : 0)).filter(Boolean);
-  const note = blank.length ? `pages with no text (pictures? look at them): ${blank.join(", ")}` : undefined;
-  return save(corpus, name, ".txt", header({ Source: origin, Captured: today(), "Read by": got.how }) + text, { id, origin, method: got.how, note });
 }
 
 async function grabPage(url, corpus, wanted) {
@@ -465,38 +487,47 @@ async function grabPage(url, corpus, wanted) {
   const finalUrl = safeUrl(r.url || url);
   const type = (r.headers.get("content-type") || "").toLowerCase();
   const pathname = new URL(r.url || url).pathname;
-  if (/pdf/.test(type) || (!type && /\.pdf$/i.test(pathname))) return grabPdf(url, corpus, wanted || slugify(path.basename(pathname, ".pdf")), r);
-  if (/^text\/(plain|markdown|x-markdown)/.test(type) || (!type && /\.(txt|md|markdown)$/i.test(pathname))) {
-    const text = decodeText(Buffer.from(await r.arrayBuffer()));
-    if (looksBinary(text)) throw new NeedsPlainWay("the link says it is text but holds something else. Plain way: open it and add what it really is as a file.", { note: "not really text" });
+  const prev = readLog(corpus).find((e) => e.id === id && e.file);
+  if (!/html|xml/.test(type)) {
+    // Not a page: look at what really came, not only at what the server called it.
+    const data = Buffer.from(await r.arrayBuffer());
+    if (data.subarray(0, 5).toString("latin1") === "%PDF-") return grabPdf(url, corpus, wanted || slugify(path.basename(pathname).replace(/\.[^.]+$/, ""), "document"), data);
+    const text = decodeText(data);
+    const texty = /^text\//.test(type) || ((!type || /octet-stream/.test(type)) && /\.(txt|md|markdown)$/i.test(pathname));
+    if (!texty || looksBinary(text)) {
+      const kind = type.split(";")[0] || "file of no stated kind";
+      throw new NeedsPlainWay(`the link is a ${kind}, not a page or text this can read. Plain way: download it and add it as a file.`, { note: `a ${kind}, not a page` });
+    }
     if (holdsAKey(text)) throw new NeedsPlainWay(`the link was left out: ${KEY_NOTE}.`, { note: KEY_NOTE, method: "left out" });
     const name = nameFor(corpus, id, wanted || slugify(path.basename(pathname).replace(/\.[^.]+$/, ""), slugify(new URL(url).host)));
     return save(corpus, name, ".txt", header({ Source: finalUrl, Captured: today() }) + text, { id, origin, method: "plain text from the web, as it is", note: badChars(text) });
   }
-  if (!/html|xml/.test(type)) {
-    const kind = type.split(";")[0] || "file of no stated kind";
-    throw new NeedsPlainWay(`the link is a ${kind}, not a page this can read. Plain way: download it and add it as a file.`, { note: `a ${kind}, not a page` });
-  }
   const html = await r.text();
+  if (holdsAKey(html)) throw new NeedsPlainWay(`the page was left out: ${KEY_NOTE}.`, { note: KEY_NOTE, method: "left out" });
   const { title, text, kept } = htmlToText(html);
   const name = nameFor(corpus, id, wanted || slugify(title || pathname, slugify(new URL(url).host)));
-  const raw = safeDir(corpus, "sources", "raw");
-  safeWrite(path.join(raw, `${name}.html`), html);
   const links = sameSiteLinks(html, r.url || url);
-  safeWrite(path.join(raw, `${name}.links.txt`), links.length ? links.join("\n") + "\n" : "");
+  const keepRaw = () => {
+    const raw = safeDir(corpus, "sources", "raw");
+    safeWrite(path.join(raw, `${name}.html`), html);
+    safeWrite(path.join(raw, `${name}.links.txt`), links.length ? links.join("\n") + "\n" : "");
+  };
   if (countWords(text) < SHELL_WORDS) {
+    if (!prev) keepRaw();
     throw new NeedsPlainWay(
-      "the page has almost no text until a browser runs it. Plain way: use your own web page reading tool on it, or ask the " +
-        `person to open it, select all, copy and paste it here; save that as sources/${name}.txt with the line "Source: ${origin}" at the top.`,
-      { note: "the page has almost no text without a browser" }
+      "the page has almost no text until a browser runs it. " +
+        (prev
+          ? `The earlier capture, ${prev.file}, was kept as it is. If the page really changed, save its new text as sources/${name}-new.txt with the line "Source: ${origin}" at the top.`
+          : `Plain way: use your own web page reading tool on it, or ask the person to open it, select all, copy and paste it here; save that as sources/${name}.txt with the line "Source: ${origin}" at the top.`),
+      { note: "the page has almost no text without a browser", base: name }
     );
   }
-  if (holdsAKey(text)) throw new NeedsPlainWay(`the page was left out: ${KEY_NOTE}.`, { note: KEY_NOTE, method: "left out" });
   const out = save(corpus, name, ".txt", header({ Source: finalUrl, Title: title, Captured: today(), Kept: kept }) + text, {
     id,
     origin,
     method: "web page, read by grab.mjs",
   });
+  keepRaw();
   return { ...out, links };
 }
 
@@ -678,7 +709,7 @@ export function measure(corpus) {
     const words = countWords(text);
     const e = byFile.get(rel);
     const src = headerSource(text);
-    if (src && words >= SHELL_WORDS) cleared.add(safeUrl(src));
+    if (!e && src && words >= SHELL_WORDS) cleared.add(safeUrl(src));
     const notes = [e?.note, e?.lastFailure && `the last refresh failed (${e.lastFailure}), this is the earlier capture`].filter(Boolean);
     const status = (words < SHELL_WORDS ? "SHELL (almost empty)" : "content") + (notes.length ? `; ${notes.join("; ")}` : "");
     rows.push({ file: rel, origin: e?.origin || (src ? safeUrl(src) : "added by hand"), method: e?.method || "added by hand", words, status });
@@ -759,7 +790,7 @@ export async function main(argv) {
     const plainWay = e instanceof NeedsPlainWay;
     try {
       const id = url ? sourceId(url) : sourceId(real(src));
-      recordFailure(corpus, { id, origin: url ? safeUrl(url) : real(src), method: plainWay ? e.method : "not read yet", note: plainWay ? e.note : `failed: ${e.message}` });
+      recordFailure(corpus, { id, origin: url ? safeUrl(url) : real(src), method: plainWay ? e.method : "not read yet", note: plainWay ? e.note : `failed: ${e.message}`, base: plainWay ? e.base : undefined });
     } catch {
       // the study folder itself is the problem; the message below says why
     }
