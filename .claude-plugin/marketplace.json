@@ -17,6 +17,15 @@
       "author": {
         "name": "Christopher Bole"
       }
+    },
+    {
+      "name": "send-stop",
+      "source": "./plugins/send-stop",
+      "description": "Optional. A card before anything is sent, posted, paid or deleted in an outside service. Refuses outright where nobody can answer a card.",
+      "category": "security",
+      "author": {
+        "name": "Christopher Bole"
+      }
     }
   ]
 }

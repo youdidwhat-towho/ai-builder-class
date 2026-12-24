@@ -1,0 +1,8 @@
+{
+  "name": "send-stop",
+  "version": "0.1.0",
+  "description": "Nothing goes out to another person, gets posted, paid or deleted in an outside service until you click. Reading and drafting go straight through. Optional: installed on its own, never by a second-brain update.",
+  "author": {
+    "name": "Christopher Bole"
+  }
+}

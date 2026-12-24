@@ -1,5 +1,14 @@
 # Changes
 
+## send-stop 0.1.0 (2026-12-22, its own add-on, not part of second-brain)
+
+- **A card before anything goes out.** Sending, posting, paying, inviting and
+  deleting in an outside service wait for a click, even on "always allow".
+  Where nobody can answer a card, it is refused. If the stop breaks, nothing
+  goes out. Reading and drafting go straight through.
+- Installed only by choice. A second-brain update never brings it.
+  See `plugins/send-stop/README.md`, including what it cannot stop.
+
 ## 3.10.0 (2026-12-22)
 
 A chat can end any way it likes now, and what mattered is still there. Update
