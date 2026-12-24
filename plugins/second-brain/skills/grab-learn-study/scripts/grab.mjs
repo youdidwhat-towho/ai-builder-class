@@ -144,13 +144,13 @@ export function decodeText(buf) {
   try {
     return new TextDecoder("utf-8", { fatal: true }).decode(buf);
   } catch {
-    try {
-      return new TextDecoder("windows-1252").decode(buf);
-    } catch {
-      return new TextDecoder("latin1").decode(buf);
-    }
+    return decode1252(buf);
   }
 }
+
+// Old Windows text (windows-1252). Done by hand: some Node versions read it as Latin-1, which loses the euro sign and curly quotes.
+const CP1252 = "\u20ac\u0081\u201a\u0192\u201e\u2026\u2020\u2021\u02c6\u2030\u0160\u2039\u0152\u008d\u017d\u008f\u0090\u2018\u2019\u201c\u201d\u2022\u2013\u2014\u02dc\u2122\u0161\u203a\u0153\u009d\u017e\u0178";
+const decode1252 = (buf) => Array.from(buf, (b) => (b >= 0x80 && b <= 0x9f ? CP1252[b - 0x80] : String.fromCharCode(b))).join("");
 const readText = (file) => decodeText(fs.readFileSync(file));
 const looksBinary = (text) => text.includes("\u0000") || (text.match(/\uFFFD/g) || []).length > Math.max(10, text.length / 50);
 const badChars = (text) => (/\uFFFD/.test(text) ? "some characters could not be read" : undefined);
