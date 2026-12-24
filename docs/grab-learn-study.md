@@ -33,6 +33,17 @@ questions the normal way, or open `START-HERE.md`.
 | Study something you grabbed before | `study <name>` |
 | See everything you have studied | `open reference/learning/INDEX.md` |
 
+## Before it starts
+
+Claude says two things first, then gets on with it:
+
+> I'll do this with one AI, me (Claude). That's the normal way, and any study will say it had one reader. If you also have another AI set up on this computer, I can ask it for a second read at the end.
+>
+> I don't know how big the load is, but I imagine it's decent, meaning a good share of your Claude usage.
+
+It does not wait for an answer unless the source is plainly huge, like a
+whole course or hours of video.
+
 ---
 
 ## What it can read
@@ -65,12 +76,13 @@ law, a rule or a statistic gets a row saying whether it **holds**, is
 **wrong**, is **loose** (true only with a condition the source left out), or
 **can't be checked**.
 
-## One reader, unless you want two
+## One AI, or two if you have them
 
-The study is done by Claude alone, and it says so ("Readers: one"). At the
-end Claude offers a second read: a fresh Claude chat that reads the source
-first and then grades the study, or another AI you already use. That second
-one sends the source to that company, so it is your call.
+The study runs with the one AI you have, Claude, and says so ("Readers:
+one"). That is the normal way and a complete study. If you also have another
+AI set up on your computer, Claude offers a second read at the end: the other
+AI reads the source first and then grades the study. That sends the source to
+that company, so it is your call. No other AI, no second read.
 
 ## What leaves your computer
 

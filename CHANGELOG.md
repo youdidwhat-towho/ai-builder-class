@@ -1,5 +1,22 @@
 # Changes
 
+## 3.11.1 (2026-12-24)
+
+**Grab, learn, study says two things before it starts.** Update with "update
+my class skills", then quit Claude fully and open it again.
+
+- **How many AIs read it.** It runs with the one AI you have, Claude, and
+  that is the normal way. If you also have another AI set up on your
+  computer, it can give the study a second read at the end. If not, there is
+  no second read, and the study says it had one reader.
+- **How much usage it takes.** In the words it uses: "I don't know how big
+  the load is, but I imagine it's decent." No numbers and no promise. It
+  carries on without waiting, and asks first only when the source is plainly
+  huge.
+
+The second read no longer offers a fresh Claude chat as a stand-in; it comes
+only from another AI you have.
+
 ## 3.11.0 (2026-12-24)
 
 **Grab, learn, study.** A new skill turns a source into knowledge you can ask.
