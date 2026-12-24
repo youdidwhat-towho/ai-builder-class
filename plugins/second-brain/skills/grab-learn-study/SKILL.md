@@ -1,7 +1,22 @@
 ---
 name: grab-learn-study
-description: Turn any source into knowledge you can use, in three steps. GRAB captures all of it into the vault (a web page, a PDF, a YouTube video, a folder of files, or pasted text), measured. LEARN files it so a question finds its answer in one lookup (a measured manifest, one answer card per job, a start-here page). STUDY reads every word and writes a mind map, a playbook, the gaps, where the source is wrong, and sourced answers to the questions a person would ask, with every quote checked by script. Use when the user says "grab learn study", "grab this", "study this", "learn this", "file this course", "turn this into cards", "I want to really understand this", or hands over a link, a PDF, a video, a folder or a long paste they want to learn from rather than just keep.
+description: Turn any source into knowledge you can use, in three steps. GRAB captures all of it into the vault (a web page, a PDF, a YouTube video, a folder of files, or pasted text), measured. LEARN files it so a question finds its answer in one lookup (a measured manifest, one answer card per job, a start-here page). STUDY reads every word and writes a mind map, a playbook, the gaps, where the source is wrong, and sourced answers to the questions a person would ask, with every quote checked by script. Use when the user says "grab learn study", "grab this", "study this", "learn this", "file this course", "turn this into cards", "I want to really understand this", or hands over a link, a PDF, a video, a folder or a long paste they want to learn from rather than just keep. Before starting it, first say to the person, as visible text, that it runs with one AI, Claude, the normal way, with a second read only if they have another AI set up, and "I don't know how big the load is, but I imagine it's decent."
 ---
+
+**Before anything else, write this to the person as your reply, word for
+word, and only then make your first tool call:**
+
+> I'll do this with one AI, me (Claude). That's the normal way, and the study will say it had one reader. If you also have another AI set up on this computer, I can ask it for a second read at the end.
+>
+> I don't know how big the load is, but I imagine it's decent: this will take a fair share of your Claude usage.
+
+Required on every run, as visible text, not only in your thinking. These two
+lines are not narration: the vault's "do not narrate" rule does not cover
+them, because they tell the person what the run costs before it starts. Then
+carry on without waiting for an answer. One AI is the normal way and a complete
+study, so never make it sound like something is missing; give no numbers and
+no promise about usage. Stop and ask first only when the source is plainly
+huge (a whole course, hundreds of pages, hours of video).
 
 # Grab, learn, study
 
@@ -256,18 +271,15 @@ Write these into `study/`:
 
 At the top of `questions.md`, say who read it:
 
-> **Readers: one.** Claude read every word in this chat. No second reader
-> checked it.
+> **Readers: one.** Claude read every word in this chat.
 
-**A second read is optional, and it is the user's call.** It catches what one
-reader misses. Offer it once at the end, two ways:
-
-- **Free, same tool:** a fresh Claude chat reads the sources first, without
-  seeing the study, writes its own top lessons and the claims it doubts, then
-  grades the study. Fresh eyes, same model.
-- **Another AI they already use** (ChatGPT, Gemini, or another): they paste
-  the sources and the study in and ask it to do the same. That sends the
-  source to that company, so it is their choice.
+**A second read happens only with a second AI.** If the user has another AI
+set up on their computer (ChatGPT, Gemini, or another), offer it once at the
+end: it reads the sources first, without seeing the study, writes its own top
+lessons and the claims it doubts, then grades the study. That sends the
+source to that company, so it is their choice. If they have no other AI,
+there is no second read and nothing to offer: the study had one reader, and
+that is a complete study.
 
 If one is done, write `study/second-read.md`: each point, who raised it, who
 was right and why, and what changed. Then change the readers line.

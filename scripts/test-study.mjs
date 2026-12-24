@@ -681,6 +681,25 @@ await test("the skill gives a plain way for every kind of source and says how ma
   assert(!/\u2014/.test(t), "an em dash in the skill");
 });
 
+await test("before it starts, the skill says it runs with one AI and how much usage it takes, and the guide and cheat sheet say the same", () => {
+  const load = "I don't know how big the load is, but I imagine it's decent";
+  const skill = fs.readFileSync(path.join(SKILL, "SKILL.md"), "utf8");
+  const docs = fs.readFileSync(path.join(ROOT, "docs", "grab-learn-study.md"), "utf8");
+  const sheet = fs.readFileSync(path.join(ROOT, "docs", "cheat-sheet.md"), "utf8");
+  for (const [name, t] of [["SKILL.md", skill], ["docs/grab-learn-study.md", docs], ["docs/cheat-sheet.md", sheet]]) {
+    assert(t.includes(load), `${name} lacks his usage line`);
+    assert(/one AI/.test(t) && /another AI set up/.test(t), `${name} does not say one AI, a second only if another is set up`);
+  }
+  assert(/without waiting\s+for an answer/.test(skill) && /plainly\s+huge/.test(skill), "the skill could stop the run to ask");
+  // Started by a phrase, Claude loads the skill itself and goes straight to work, so the description has to carry the lines too.
+  const description = (skill.match(/^description: (.*)$/m) || [])[1] || "";
+  assert(description.includes(load) && /one AI/.test(description), "the description does not carry the two lines");
+  assert(!/: /.test(description), "a colon and space would break the description's YAML");
+  assert(skill.indexOf(load) < skill.indexOf("# Grab, learn, study"), "the lines are not above everything else in the skill");
+  assert(!/fresh Claude chat/.test(skill + docs), "a fresh Claude chat is still offered as a second reader");
+  assert(!/No second reader\s+checked it/.test(skill), "the readers line still sounds like something is missing");
+});
+
 await test("the skill is listed wherever the kit lists its skills", () => {
   for (const f of ["README.md", "docs/cheat-sheet.md", "plugins/second-brain/skills/update-kit/SKILL.md"])
     assert(fs.readFileSync(path.join(ROOT, f), "utf8").includes("grab-learn-study") || fs.readFileSync(path.join(ROOT, f), "utf8").includes("grab learn study"), `${f} does not list it`);
