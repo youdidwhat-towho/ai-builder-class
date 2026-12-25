@@ -5,8 +5,8 @@
 //                        and hand off once when the chat is almost full
 //   memory.mjs shorten   PreCompact: write the chat down before it is shortened
 //   memory.mjs close     SessionEnd: write down what mattered
-//   opened()             called by session-start.mjs: the same for an earlier
-//                        chat that was cut off
+//   opened()             called by session-start.mjs: has every other chat
+//                        looked at, the way the timed job does (hooks/notes.mjs)
 //
 // Closing gets a second and a half before Claude Code stops waiting, so that
 // one starts a separate process and leaves. The process outlives the window.
@@ -20,7 +20,7 @@ import { fileURLToPath } from "node:url";
 import { vaultPath, today } from "../lib/vault.mjs";
 import { kitHome } from "../lib/platform.mjs";
 import { personCouldBeHere, squash } from "../lib/chat.mjs";
-import { turnEnded, beforeShortening, chatEnded, chatOpened, catchUp } from "../lib/memory.mjs";
+import { turnEnded, beforeShortening, chatEnded, chatOpened, sweep } from "../lib/memory.mjs";
 
 function payload() {
   try {
@@ -47,7 +47,7 @@ function main(when) {
   const vault = vaultPath();
   if (!vault) return;
   if (when === "closing") return chatEnded(JSON.parse(process.argv[3]), vault);
-  if (when === "catchup") return catchUp(JSON.parse(process.argv[3]).session_id, vault);
+  if (when === "catchup") return void sweep(vault, JSON.parse(process.argv[3]).session_id).catch(() => {});
   const p = payload();
   if (when === "turn") {
     const out = turnEnded(p, vault);

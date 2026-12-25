@@ -211,7 +211,7 @@ test("opening screen prints no work lines when those answers are blank or still 
       "# MEMORY\n\n- name: Sam\n- work:\n- timezone: Pacific\n\n## Working on now\n<their answer to 4>\n\n## Waiting on me\n- work: a private decision\n"
     );
     const out = run(GREETING);
-    assert(!/YOUR WORK|WORKING ON NOW|Pacific|their answer|private/.test(out), `blank answers printed:\n${out}`);
+    assert(!/YOUR WORK|WORKING ON NOW|Pacific|their answer|a private decision/.test(out), `blank answers printed:\n${out}`);
   });
 });
 

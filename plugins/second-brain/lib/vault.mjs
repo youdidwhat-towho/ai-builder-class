@@ -49,16 +49,117 @@ export function dailyFile(vault, date = today()) {
 export function ensureDaily(vault, date = today()) {
   const file = dailyFile(vault, date);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  if (!fs.existsSync(file)) {
-    fs.writeFileSync(file, `# ${date}\n\n`, "utf8");
-  }
+  again(() => {
+    try {
+      // Made in one step, or not at all. Two writers that both find no note for
+      // today must not both start one: the second would wipe what the first put in.
+      fs.writeFileSync(file, `# ${date}\n\n`, { encoding: "utf8", flag: "wx" });
+    } catch (err) {
+      // There already, and that is all that matters.
+      if (err.code !== "EEXIST" && !fs.existsSync(file)) throw err;
+    }
+  });
   return file;
+}
+
+/**
+ * One writer at a time in a daily note, for everything this kit writes there:
+ * a capture, the morning line, a chat's short block.
+ *
+ * A block is brought up to date by writing the note again, and a line added
+ * in the middle of that would be written over. So whoever changes a daily
+ * note takes this first. The lock is a folder beside the kit's own files,
+ * never inside the vault.
+ *
+ * `anyway` is for a writer that only adds to the end: after the wait it goes
+ * ahead without the lock, because a capture must never be dropped. A writer
+ * that replaces text passes nothing, and is told to come back later instead:
+ * it gets undefined.
+ */
+export function dailyLock(fn, { wait = 6000, anyway = false } = {}) {
+  // Held for a few thousandths of a second at a time. One older than five seconds was left by something that died.
+  const back = takeTurn(path.join(os.homedir(), ".claude", "second-brain", "daily.lock"), { wait, stale: 5000 });
+  if (!back && !anyway) return undefined;
+  try {
+    return fn();
+  } finally {
+    if (back) back();
+  }
+}
+
+/**
+ * How the kit takes turns: a folder that only one process can make.
+ *
+ * Returns a function that gives the turn back, or null when the turn did not
+ * come within `wait`. A turn nobody gave back within `stale` belonged to
+ * something that died, and the next one in line takes it.
+ *
+ * The folder holds one file named after its holder. Whoever was so slow that
+ * its turn was taken finds its own name gone, and leaves the folder alone
+ * instead of taking away the turn of whoever has it now.
+ */
+export function takeTurn(dir, { wait = 0, stale = 5000 } = {}) {
+  const me = `${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  const end = Date.now() + wait;
+  for (;;) {
+    try {
+      fs.mkdirSync(path.dirname(dir), { recursive: true });
+      fs.mkdirSync(dir);
+      try {
+        fs.writeFileSync(path.join(dir, me), "");
+      } catch (err) {
+        // A turn that cannot be marked as ours could never be given back. Let it go and try again.
+        fs.rmSync(dir, { recursive: true, force: true });
+        throw err;
+      }
+      return () => {
+        try {
+          if (fs.existsSync(path.join(dir, me))) fs.rmSync(dir, { recursive: true, force: true });
+        } catch {
+          // it goes stale by itself
+        }
+      };
+    } catch {
+      // Nothing in here may throw: whoever is waiting for a turn must get an answer, yes or no.
+      let old = false;
+      try {
+        const at = fs.statSync(dir, { throwIfNoEntry: false })?.mtimeMs;
+        old = !!at && Date.now() - at > stale;
+        if (old) fs.rmSync(dir, { recursive: true, force: true });
+      } catch {
+        old = false; // somebody else is at it this instant
+      }
+      if (old) continue;
+      if (Date.now() >= end) return null;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 8);
+    }
+  }
+}
+
+/** Add text to the end of a daily note, in turn with the kit's other writers. */
+export function addToDaily(file, text) {
+  dailyLock(() => again(() => fs.appendFileSync(file, text, "utf8")), { anyway: true });
+}
+
+/**
+ * Windows refuses to open a file in the instant another writer swaps it. Wait
+ * and try again, for half a second at most. Any other trouble is passed on.
+ */
+export function again(fn) {
+  for (let n = 0; ; n++) {
+    try {
+      return fn();
+    } catch (err) {
+      if (n >= 20 || !/^(EPERM|EBUSY|EACCES)$/.test(err.code)) throw err;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+    }
+  }
 }
 
 /** Append a timestamped line to today's note. The one capture door. */
 export function appendDaily(vault, text, date = today()) {
   const file = ensureDaily(vault, date);
-  fs.appendFileSync(file, `\n**${now()}** ${text}\n`, "utf8");
+  addToDaily(file, `\n**${now()}** ${text}\n`);
   return file;
 }
 

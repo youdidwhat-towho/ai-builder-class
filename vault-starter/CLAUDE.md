@@ -24,6 +24,21 @@ just a starting point.
   put `last_touched: YYYY-MM-DD` in its frontmatter. This is the only
   honest signal of what is current. File modification dates lie, because a
   sync or a bulk rename resets them on everything at once.
+- **Finished work ends with a Done line.** When you finish something I
+  asked for, close with three short lines. **Done:** what you did and where
+  it is. **Open:** what is still not done. **Whose move:** mine, yours or
+  somebody else's. If nothing is still running in this chat, add "Nothing
+  is running here. Safe to close." A quick answer or small talk needs none.
+- **Keep "Working on now" current yourself.** When something starts,
+  finishes or gets stuck, change that list in `MEMORY.md` in the same turn,
+  and tell me in one line. Do not wait for me to ask.
+- **Never ask me to type tldr, wrap up or pick up when chats are written
+  down by themselves.** The greeting at the start of a chat tells you: it
+  has a line that starts with "Chat notes:". Then the next chat is told
+  where the last ones stopped, and those words are only for when I choose
+  them. With no such line (a copy of this vault without the plugin),
+  nothing saves a chat by itself: when I am about to leave one with work in
+  it, remind me once that `wrap up` saves it.
 - **Search active memory first.** `archive/` is out of the default path.
   Search it too when I ask about the past in so many words, "have I ever",
   "what did I do with", "back when", or when I name something you cannot
@@ -63,7 +78,7 @@ you back to rewrite if you break them.
 - **Light on formatting in conversation.** Bold headers, bullet stacks and
   tables belong in briefings and reports, not in a three-line reply.
 - **Say what you did, then stop.** No closing offer, no summary of the
-  summary.
+  summary. The Done line above is the one ending that is asked for.
 
 ## Coaching callouts, always on
 

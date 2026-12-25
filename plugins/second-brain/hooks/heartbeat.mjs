@@ -22,7 +22,7 @@ import {
   daysAgo,
   dailyFile,
   ensureDaily,
-  appendDaily,
+  addToDaily,
   listNotes,
   backupState,
 } from "../lib/vault.mjs";
@@ -49,7 +49,7 @@ function main() {
   }
 
   const nudge = pickNudge(vault);
-  fs.appendFileSync(file, `\n<!-- heartbeat -->\n**Your brain noticed:** ${nudge}\n`, "utf8");
+  addToDaily(file, `\n<!-- heartbeat -->\n**Your brain noticed:** ${nudge}\n`);
   stamp(vault);
   console.log("heartbeat: " + nudge);
 }
@@ -72,14 +72,9 @@ function pickNudge(vault) {
   const backup = backupNudge(vault);
   if (backup) return backup;
 
-  // Did yesterday get closed out? This is the habit the whole loop rests on.
-  // `wrap up` writes a Tomorrow section into the day's note; `tldr` writes
-  // its own dated note beside it with a Handoff. Either one counts, because
-  // either one gives tomorrow something to pick up.
-  const y = dailyFile(vault, daysAgo(1));
-  if (fs.existsSync(y) && !wrappedUp(vault, daysAgo(1))) {
-    return "yesterday's note never got a wrap up, so there was nothing for this morning to pick up. Try `wrap up` tonight.";
-  }
+  // Yesterday needs no closing from the person. Chats are written down by
+  // themselves and the next chat is told where they stopped, so the line that
+  // used to ask for a wrap up here every morning is gone.
 
   // Silence is the failure mode for capture. Name it plainly.
   let quiet = 0;
@@ -154,24 +149,6 @@ function backupNudge(vault) {
     return "your notes are saved every night, but only on this laptop. Nothing is online yet. A lost or dead machine is a lost vault. Ask Christopher to connect the backup.";
   }
   return null;
-}
-
-/** Was this day closed out by `wrap up` or by a `tldr` note sitting beside it? */
-function wrappedUp(vault, date) {
-  const dir = path.join(vault, "daily");
-  let files;
-  try {
-    files = fs.readdirSync(dir).filter((f) => f.startsWith(date) && f.endsWith(".md"));
-  } catch {
-    return false;
-  }
-  return files.some((f) => {
-    try {
-      return /^##+\s*(Tomorrow|Handoff)\b/im.test(fs.readFileSync(path.join(dir, f), "utf8"));
-    } catch {
-      return false;
-    }
-  });
 }
 
 /** How long this vault has existed, from the install stamp. */

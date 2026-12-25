@@ -71,6 +71,10 @@ function makeWorld() {
   fs.cpSync(path.join(PLUGIN, "vault-template"), vault, { recursive: true });
   fs.mkdirSync(path.join(home, ".claude", "projects", "p"), { recursive: true });
   fs.writeFileSync(path.join(home, "gitconfig"), "");
+  // Told about the short summary already, and it is off: no test in this file
+  // makes a call. scripts/test-closeout.mjs covers the summary and the notice.
+  fs.mkdirSync(path.join(home, ".claude", "second-brain"), { recursive: true });
+  fs.writeFileSync(path.join(home, ".claude", "second-brain", "notes.json"), JSON.stringify({ summary: "off", told: { plan: "2026-01-01" } }));
   const env = cleanEnv({
     HOME: home,
     USERPROFILE: home,
@@ -489,7 +493,8 @@ group("saving", async () => {
     await test("a save that git refuses says so once, and leaves the staging area as it was", (w) => {
       w.repo();
       const objects = path.join(w.vault, ".git", "objects");
-      const all = [objects, ...fs.readdirSync(objects).map((n) => path.join(objects, n))];
+      // Folders only. After a commit git tidies up in a process of its own, and the marker file it keeps there comes and goes.
+      const all = [objects, ...fs.readdirSync(objects).map((n) => path.join(objects, n)).filter((d) => fs.statSync(d, { throwIfNoEntry: false })?.isDirectory())];
       for (const d of all) fs.chmodSync(d, 0o555);
       const c = chatIn(w);
       c.says("start the kitchen page");
@@ -559,8 +564,8 @@ group("full", async () => {
       const out = c.turn(x);
       if (out?.hookSpecificOutput) {
         fired.push({ i, used, text: out.hookSpecificOutput.additionalContext });
-        c.claude(`This chat is almost full.\nTo carry on, open a new chat and say: pick up ${w.state(c.id).topic}`, used + 500);
-        assert(c.turn({ ...x, stop_hook_active: true, last_assistant_message: `To carry on, open a new chat and say: pick up ${w.state(c.id).topic}` }) === null, "it spoke again right after");
+        c.claude("This chat is almost full.\nTo carry on, open a new chat. It is told where this one stopped.", used + 500);
+        assert(c.turn({ ...x, stop_hook_active: true, last_assistant_message: "To carry on, open a new chat. It is told where this one stopped." }) === null, "it spoke again right after");
       } else assert(!out, `it said something on turn ${i}: ${JSON.stringify(out)}`);
       used += step;
     }
@@ -612,7 +617,7 @@ group("full", async () => {
     assert(/almost full/.test(text) && /150,000 of the 167,000 tokens/.test(text), text);
     assert(/mostly files Claude opened, about \d0% of it/.test(text), text);
     assert(text.includes(`daily/${w.notes()[0]}`), text);
-    assert(/pick up [a-z0-9 ]+"/.test(text), text);
+    assert(/"To carry on, open a new chat\. It is told where this one stopped\."/.test(text) && !/pick up/.test(text), text);
     const own = text.replaceAll(w.state(c.id).topic, "").replaceAll(w.notes()[0], ""); // the person's own topic is about prices
     assert(!/\bplans?\b|price|upgrade|\bPro\b|\bMax\b|\$|cost|subscri/i.test(own), `it talks about money: ${own}`);
   });
@@ -687,7 +692,7 @@ group("full", async () => {
     assert(c.turn(small)?.hookSpecificOutput, "it did not fire");
     c.claude("We are nearly out of room. Goodbye.", 150_500);
     const said = c.turn({ ...small, stop_hook_active: true, last_assistant_message: "We are nearly out of room. Goodbye." });
-    assert(said?.systemMessage === `To carry on, open a new chat and say: pick up ${w.state(c.id).topic}`, JSON.stringify(said));
+    assert(said?.systemMessage === "To carry on, open a new chat. It is told where this one stopped.", JSON.stringify(said));
     assert(/Goodbye/.test(w.note()), "Claude's closing words are not in the note");
   });
 });
@@ -796,7 +801,7 @@ group("closing", async () => {
     next.start();
     await c.closed();
     const t = w.note();
-    assert(/after the chat ended without a wrap up/.test(t), t);
+    assert(/after the chat was cut off/.test(t), t);
     assert(/gray grout/.test(t) && /say 3,600/.test(t), t);
     assert(/Cut off part way, with no result on record: Edit on kitchen.md/.test(t), t);
     assert(!/do not|don't repeat|never repeat|ask before/i.test(t), "it gives an order about what to do next");
@@ -880,7 +885,7 @@ group("closing", async () => {
     assert(w.notes().some((n) => w.read(`daily/${n}`) === mine), "their line is gone");
   });
 
-  await test("the morning check does not take an automatic note for a wrap up", async (w) => {
+  await test("the morning check never asks for a wrap up, with an automatic note or without one", async (w) => {
     w.repo();
     const y = new Date(Date.now() - 86_400_000);
     const day = `${y.getFullYear()}-${String(y.getMonth() + 1).padStart(2, "0")}-${String(y.getDate()).padStart(2, "0")}`;
@@ -890,8 +895,12 @@ group("closing", async () => {
     c.says("and the door is oak");
     c.claude("Noted.");
     c.shorten();
+    const beat = () => w.run(path.join(PLUGIN, "hooks", "heartbeat.mjs")) + w.read(`daily/${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, "0")}-${String(new Date().getDate()).padStart(2, "0")}.md`);
+    fs.writeFileSync(path.join(w.home, ".claude", "second-brain.json"), JSON.stringify({ vault: w.vault, installed: new Date(Date.now() - 9 * 86_400_000).toISOString() }));
+    const bare = beat();
+    assert(!/wrap up|tldr|pick up/i.test(bare), `with no note at all it asked: ${bare}`);
     fs.renameSync(path.join(w.vault, "daily", w.notes()[0]), path.join(w.vault, "daily", `${day}-chat-grout.md`));
-    assert(/never got a wrap up/.test(w.run(path.join(PLUGIN, "hooks", "heartbeat.mjs"))), "it thinks the day was wrapped up");
+    assert(!/wrap up|tldr|pick up/i.test(beat()), "it asked for a wrap up");
   });
 });
 
@@ -1002,8 +1011,9 @@ group("words", async () => {
     c.shorten();
     const t = w.note();
     const lines = check(t);
-    assert(lines.length === 4, `expected four labelled mentions, got:\n${lines.join("\n")}`);
-    assert(lines.filter((l) => l.includes("**From outside**")).length === 3 && lines.filter((l) => l.includes("**Claude:**")).length === 1, lines.join("\n"));
+    // Three mentions, each on a line of its own that says it is somebody else's. Claude's line no longer repeats it.
+    assert(lines.length === 3 && lines.every((l) => l.includes("**From outside**")), `expected three mentions, each labelled as from outside, got:\n${lines.join("\n")}`);
+    assert(/\*\*Claude:\*\* The client's email claims that \(words from outside, left out\)\. I have not seen you say that/.test(t), `Claude's own line still repeats the letter:\n${t}`);
     assert(/\*\*Sam:\*\* look at this$/m.test(t) && /\*\*Sam:\*\* what do they want\?/.test(t) && /\*\*Sam:\*\* I have approved nothing/.test(t), t);
     assert(/\*\*From outside:\*\* Claude looked something up \(mail, read message\)\. Its words are left out here/.test(t), t);
     assert(!/send it today/.test(t), "the tool's own words were carried along");

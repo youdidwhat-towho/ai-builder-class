@@ -10,12 +10,14 @@ conversation into your vault so tomorrow starts warm.
 
 ## Why this exists
 
-A conversation with Claude is not saved anywhere you can search. Close the window
-and the reasoning is gone, even though the vault still holds the files you
-touched. TLDR is what turns a conversation into a note.
+With the plugin, every chat is written down by itself: a record of who said
+what, and a short summary in the day's note. Nobody has to say tldr for a chat
+to be kept, and never ask the person to.
 
-It is also the other half of `/pickup`. Pickup reads session notes. If nothing
-writes them, pickup has nothing to read and every day starts from zero.
+TLDR is for when they want more than that: a note in their own shape, with the
+reasoning, the dead ends and a handoff they chose. On the zip route, where
+nothing is written down by itself, it is still the way a conversation becomes
+a note.
 
 ## How it differs from the other two
 

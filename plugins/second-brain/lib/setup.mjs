@@ -121,7 +121,8 @@ async function main() {
     const { scheduleDaily } = await load("platform.mjs");
     // The jobs name a path with no version in it, so the next update cannot
     // strand them. See lib/run.mjs.
-    const { RUNNER, installRunner } = await load("paths.mjs");
+    const { RUNNER, installRunner, scheduleNotes } = await load("paths.mjs");
+    const { jobOn } = await load("notes.mjs");
     installRunner({ repaired: true });
     const beat = scheduleDaily({
       label: "com.secondbrain.heartbeat",
@@ -145,6 +146,12 @@ async function main() {
       hour: 22,
       minute: 20,
     });
+
+    // Chat notes: every 15 minutes, all day. Left alone when somebody turned
+    // them off, so running setup again never switches them back on.
+    const notes = jobOn() ? scheduleNotes() : { ok: true, off: true };
+    if (!notes.ok) report("Chat notes job", "warn", `could not schedule (${notes.detail}). Chats are still written down when they close and when the next one opens.`);
+    else report("Chat notes job", "ok", notes.off ? "turned off by you, left off" : "every 15 minutes: a chat that goes quiet is written down by itself");
 
     if (beat.ok && reflect.ok && backup.ok)
       report("Daily jobs", "ok", "7:30am check-in, 10pm reflection, 10:20pm backup");

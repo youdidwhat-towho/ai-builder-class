@@ -24,7 +24,8 @@ Nothing here is a demo. It all runs.
 
 The plugin (Route A below) also installs the parts nobody should have to do by hand: a status bar
 that says how full the session is and reminds you to checkpoint at 20% and
-40%, the fullscreen layout, the three nightly jobs, a desktop icon, the
+40%, the fullscreen layout, the three nightly jobs, the job that writes
+your chats down every 15 minutes, a desktop icon, the
 voice guard, and damage control: a guard that stops a recursive delete, a
 force push, a read of a secrets file or a rewrite of your shell startup
 files before it happens, and asks you first on the borderline ones. Your
@@ -62,7 +63,7 @@ Node.js 18 or newer from nodejs.org (setup tells you if it is missing).
    /second-brain:setup
    ```
    It creates your vault at `~/second-brain`, schedules the three nightly
-   jobs, turns on the status bar, and installs search. Read what it prints.
+   jobs and the chat notes job, turns on the status bar, and installs search. Read what it prints.
    Any line marked FAIL or WARN says what to do.
 4. Quit and reopen, then start a new Code tab session with your
    `second-brain` folder as the folder to work in (or double-click the
@@ -159,10 +160,47 @@ Three states, and the morning greeting always says which one you are in:
 | FAILED last night | there is an online copy and last night did not reach it. `/doctor` says why. |
 
 During the day every chat saves its own notes to that same history, right
-after each turn, on your machine. A chat that closes, gets cut off or fills up
-is written down in `daily/` by itself, with who said what on every line. Say
-`pick up` and the topic to carry on. That runs with the plugin, in chats you
-open in your second brain folder, and it uses none of your Claude allowance.
+after each turn, on your machine.
+
+---
+
+## You never have to save a chat
+
+**Every chat is written down by itself.** When it closes, when it is cut off
+or fills up, and also while its window is still open: a job looks every 15
+minutes and writes down any chat that has been quiet for 20 minutes or has run
+for 3 hours. You type nothing.
+
+- **One place to look.** Each chat gets a short block in that day's daily
+  note: what was decided, what was done, what is still open and whose move it
+  is, with a link to the full record, which has who said what on every line.
+- **The next chat knows.** When you open a chat, it is told where your last
+  ones stopped.
+- **Finished work says so.** Claude ends finished work with what was done,
+  what is open, whose move it is, and that nothing is still running.
+- **"Working on now" stays current.** Claude changes that list as work starts,
+  finishes or gets stuck.
+
+`tldr`, `wrap up` and `/pickup` still work when you want them. None of them is
+needed.
+
+**The short summary uses a small amount of your Claude plan.** Everything
+else on this page is written from the chat's own record and uses none of it.
+The summary is one small Claude call per note, with no tools, and it is never
+given the words of a letter or a page somebody else wrote. It is not given a
+message you send over several lines either, because the chat does not say
+which part of it you typed and which you pasted. Measured on 12/24/2026 with Claude Code 2.1.358 and the Claude Haiku 5.5 model: two real notes took 1,556 and 1,485 tokens going in, and 166 and 1,330 coming out. A longer chat takes more, and the kit never sends more than about 18,000 characters of one chat.
+
+To turn it off, say **turn off the short summary**. You keep every note, as
+the plain record. To turn the whole thing off, say **turn off chat notes**:
+a chat is then written down only when it closes, the way it was before.
+
+The summary needs Claude's command line tool on your computer, signed in. If
+you only use the desktop app, are not signed in there, or have no connection,
+you get the plain record instead, the note says so, and `/doctor` says why.
+Nothing else stops. All of this runs with the plugin, in chats you open in
+your second brain folder. It writes only inside your own vault and sends
+nothing anywhere.
 
 Connecting the online copy needs a free GitHub account and about five
 minutes, and it gets done at install. The repository is private. Nobody but
@@ -178,8 +216,8 @@ you can read it.
 | `capture` | "capture this", or just start talking |
 | `intake` | "intake this", or paste anything unstructured |
 | `checkpoint` | "checkpoint", "save where we are", "I have to go" |
-| `tldr` | "tldr", "save this session", "write this up" |
-| `end-of-day` | "wrap up", "close out the day" |
+| `tldr` | "tldr", "save this session", "write this up". Optional: every chat is written down by itself. |
+| `end-of-day` | "wrap up", "close out the day". Optional: it files the day and writes tomorrow's first move. |
 | `maintain` | "maintain", "prune", "what's gone stale". Every couple of weeks. |
 | `week-review` | "week review". Once a week. It tells you what it thinks it learned and you correct it. |
 | `coaching-callouts` | Nothing. Always on. It teaches while you work. |

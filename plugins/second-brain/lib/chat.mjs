@@ -96,7 +96,7 @@ export function speakers(entry, name = "") {
   const out = [];
   let text = "";
   for (const b of blocks) {
-    if (b?.type === "tool_result") out.push({ who: "RESULT", id: b.tool_use_id, error: !!b.is_error });
+    if (b?.type === "tool_result") out.push({ who: "RESULT", id: b.tool_use_id, error: !!b.is_error, brought: b.content });
     else if (b?.type === "text") text += (text ? "\n" : "") + (b.text || "");
   }
   text = text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "").trim();
@@ -142,7 +142,9 @@ function owner(text, name) {
     }
     const at = Math.min(...letter.map((re) => part.search(re)).filter((i) => i >= 0), part.length);
     const mine = part.slice(0, at).trim();
-    if (mine) out.push({ who: mine.includes("\n") ? "SENT" : "OWNER", text: mine });
+    // Several lines with a letter among them: the lines above the letter may be
+    // the owner's, or the top of what was pasted. The chat does not say.
+    if (mine) out.push({ who: part.trim().includes("\n") ? "SENT" : "OWNER", text: mine });
     if (part.slice(at).trim()) out.push({ who: "PASTED", text: part.slice(at).trim() });
   }
   return out;
@@ -237,6 +239,10 @@ function isSave(b) {
   return b.name === "Bash" && /daily\/[^\s"']*\.md/.test(cmd) && />>?|\btee\b/.test(cmd) && SAVE_WORDS.test(cmd);
 }
 
+/** A step that reads something somebody else wrote: a connected app, a web page. */
+export const OUTSIDE_TOOL = /^(mcp__|Web)|fetch/i;
+const resultText = (c) => (typeof c === "string" ? c : Array.isArray(c) ? c.map((b) => (typeof b?.text === "string" ? b.text : "")).join("\n") : "");
+
 export function readChat(file, name = "") {
   const chat = { id: path.basename(file, ".jsonl"), title: "", events: [], cwd: "", lastSave: -1, saves: 0, last: 0, read: 0 };
   const calls = new Map();
@@ -269,6 +275,14 @@ export function readChat(file, name = "") {
         if (!call) continue;
         call.finished = !s.error;
         call.failed = s.error;
+        // What a step brought back is kept for one thing only: to take its
+        // words out of Claude's lines wherever Claude repeats them, and to
+        // check the short summary against them. No note ever carries it. Every
+        // step counts, not only a look outside: a letter can be read from a
+        // file or fetched by a command just as well.
+        const all = resultText(s.brought);
+        call.brought = all.slice(0, 200_000);
+        if (all.length > 200_000) call.cut = true; // more came back than is kept: then nothing of Claude's can be shown to be its own
         if (call.save && !s.error) {
           chat.lastSave = Math.max(chat.lastSave, chat.events.indexOf(call));
           chat.saves++;

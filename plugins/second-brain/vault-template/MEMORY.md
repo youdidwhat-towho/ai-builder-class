@@ -67,5 +67,5 @@ rots into a junk drawer that nobody reads.
    period ends 9/2" is.
 3. **Delete what stopped being true.** An outdated entry here is worse than
    an empty file, because it gets read first and believed.
-4. **Written at session close.** `tldr` and `end-of-day` put things here.
-   You do not have to maintain it by hand.
+4. **Kept current as you work.** Claude changes this file when something
+   starts, finishes or gets stuck. You do not have to maintain it by hand.

@@ -19,7 +19,8 @@ import { vaultPath, today, dailyFile, CONFIG, backupState } from "../lib/vault.m
 import { readSettings, SETTINGS, TAG } from "../lib/settings.mjs";
 import { scheduleExists, IS_WIN, IS_MAC, readSleepSettings, parseSleepSettings } from "../lib/platform.mjs";
 import { loadIndex } from "../lib/search.mjs";
-import { ROOT, ENGINE, VERSION, tiedToAVersion } from "../lib/paths.mjs";
+import { ROOT, ENGINE, VERSION, RUNNER, tiedToAVersion } from "../lib/paths.mjs";
+import { getNotes, getHealth, jobOn, summaryOn } from "../lib/notes.mjs";
 
 const KIT = path.join(os.homedir(), ".claude", "second-brain");
 // The install is a plugin now, so the universal fix is to reinstall it and
@@ -171,6 +172,42 @@ function checkSchedule(vault) {
         `last ran ${Math.round(hours / 24)} days ago, it has stopped`,
         `Run:  ${REINSTALL}`
       );
+  }
+}
+
+/**
+ * Are chats being written down by themselves, and is the short summary
+ * working? The one check that also says what uses the person's Claude plan.
+ */
+function checkChatNotes() {
+  const s = getNotes();
+  const h = getHealth();
+  const how = `node ${JSON.stringify(RUNNER)} notes`;
+  if (!jobOn(s)) {
+    warn("Chat notes", "turned off by you. A chat is still written down when it closes", `To turn them back on, ask Claude to run:  ${how} on`);
+    return;
+  }
+  if (!scheduleExists("com.secondbrain.notes")) {
+    bad("Chat notes", "the timed job is not scheduled, so a chat left open is only written down when the next one opens", `Run:  ${REINSTALL}`);
+  } else if (!h.timer) {
+    warn("Chat notes", "scheduled but has not run yet", "Normal for the first 15 minutes after setup or an update. Check again later.");
+  } else {
+    const mins = (Date.now() - new Date(h.timer).getTime()) / 60_000;
+    if (mins < 26 * 60) ok("Chat notes", `the timed job last ran ${mins < 90 ? `${Math.round(mins)} minutes` : `${Math.round(mins / 60)}h`} ago`);
+    else bad("Chat notes", `the timed job last ran ${Math.round(mins / 1440)} days ago, it has stopped`, `Run:  ${REINSTALL}`);
+  }
+  if (!summaryOn(s)) {
+    ok("Short summaries", "turned off, so notes are the plain record and nothing uses your Claude plan");
+  } else if (h.summary?.state === "failed") {
+    warn(
+      "Short summaries",
+      `on, but the last one could not be written: ${h.summary.why}`,
+      "Your notes are still written, as the plain record. A short summary is one small Claude call from Claude's command line tool, so that tool " +
+        "has to be on this computer and signed in. If you only use the Claude desktop app, or you would rather not spend any of your plan on it, " +
+        `ask Claude to run:  ${how} summary off`
+    );
+  } else {
+    ok("Short summaries", `on${h.summary?.state === "ok" ? ", and the last one worked" : ""}. Each one is a small Claude call on your own plan (off:  ${how} summary off)`);
   }
 }
 
@@ -415,6 +452,7 @@ function main() {
     checkSchedule(vault);
     checkReflection(vault);
     checkBackup(vault);
+    checkChatNotes();
     checkVersions();
     checkSleep();
     checkSearch(vault);

@@ -115,7 +115,7 @@ fi
 # 6. Every scheduled job the installer registers has a script, and /doctor
 #    knows about it. A job that gets scheduled but never checked is the
 #    quiet-failure shape this whole kit exists to avoid.
-jobs=$(grep -oE 'label: "com\.secondbrain\.[a-z]+"' "$PLUGIN/lib/setup.mjs" | grep -oE 'com\.secondbrain\.[a-z]+' | sort -u)
+jobs=$( { grep -oE 'label: "com\.secondbrain\.[a-z]+"' "$PLUGIN/lib/setup.mjs"; grep -oE 'NOTES_JOB = "com\.secondbrain\.[a-z]+"' "$PLUGIN/lib/paths.mjs"; } | grep -oE 'com\.secondbrain\.[a-z]+' | sort -u)
 job_fail=""
 for j in $jobs; do
   short=${j#com.secondbrain.}

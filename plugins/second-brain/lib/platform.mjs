@@ -65,6 +65,75 @@ export function scheduleDaily({ label, scriptPath, args = [], hour, minute }) {
   }
 }
 
+/**
+ * Register a job that runs every few minutes, all day.
+ *
+ * Mac: launchd, with an interval. A Mac that was asleep runs it once when it
+ * wakes. Windows: Task Scheduler, started through a small script so that no
+ * window flashes on the screen every time it runs.
+ *
+ * Returns {ok, detail}. Never throws.
+ */
+export function scheduleEvery({ label, scriptPath, args = [], minutes }) {
+  try {
+    if (!IS_WIN) {
+      const file = path.join(os.homedir(), "Library", "LaunchAgents", `${label}.plist`);
+      const had = fs.existsSync(file);
+      try {
+        return scheduleLaunchd({ label, scriptPath, args, every: minutes * 60 });
+      } catch (err) {
+        // The Mac refused it. A new job file with no job behind it is not left
+        // lying there. One that was there before stays: the Mac loads it again
+        // the next time the person logs in.
+        if (!had) fs.rmSync(file, { force: true });
+        throw err;
+      }
+    }
+    // wscript is a windowed program, so nothing appears. node by itself opens a console.
+    const quiet = path.join(kitHome(), "quiet.vbs");
+    fs.mkdirSync(kitHome(), { recursive: true });
+    fs.writeFileSync(
+      quiet,
+      [
+        "' Starts a second brain job with no window. Written by setup.",
+        'Set sh = CreateObject("WScript.Shell")',
+        'cmd = ""',
+        "For Each a In WScript.Arguments",
+        '  cmd = cmd & " """ & a & """"',
+        "Next",
+        "sh.Run Trim(cmd), 0, False",
+        "",
+      ].join("\r\n"),
+      "utf8"
+    );
+    const tr = [`wscript.exe "${quiet}" "${process.execPath}" "${scriptPath}"`, ...args].join(" ");
+    execFileSync("schtasks", ["/Create", "/F", "/SC", "MINUTE", "/MO", String(minutes), "/TN", label, "/TR", tr], { stdio: "pipe", windowsHide: true });
+    return { ok: true, detail: `Task Scheduler job "${label}" every ${minutes} minutes` };
+  } catch (err) {
+    return { ok: false, detail: (err.stderr?.toString() || err.message || "").trim().split("\n")[0] };
+  }
+}
+
+/** Take one of our jobs away. Quiet when it is not there. */
+export function unschedule(label) {
+  try {
+    if (IS_WIN) execFileSync("schtasks", ["/Delete", "/F", "/TN", label], { stdio: "pipe", windowsHide: true });
+    else {
+      const plist = path.join(os.homedir(), "Library", "LaunchAgents", `${label}.plist`);
+      if (!fs.existsSync(plist)) return false; // not ours to look for
+      try {
+        execFileSync("launchctl", ["bootout", `gui/${process.getuid()}/${label}`], { stdio: "pipe" });
+      } catch {
+        // not loaded
+      }
+      fs.rmSync(plist, { force: true });
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function scheduleWindows({ label, scriptPath, args, hour, minute }) {
   const nodeExe = process.execPath;
   // schtasks takes the whole command as one /TR value, with plain quotes in
@@ -82,7 +151,7 @@ function scheduleWindows({ label, scriptPath, args, hour, minute }) {
   return { ok: true, detail: `Task Scheduler job "${label}" at ${time} daily` };
 }
 
-function scheduleLaunchd({ label, scriptPath, args, hour, minute }) {
+function scheduleLaunchd({ label, scriptPath, args, hour, minute, every }) {
   const dir = path.join(os.homedir(), "Library", "LaunchAgents");
   fs.mkdirSync(dir, { recursive: true });
   const plistPath = path.join(dir, `${label}.plist`);
@@ -99,11 +168,15 @@ function scheduleLaunchd({ label, scriptPath, args, hour, minute }) {
     <string>${process.execPath}</string>
     <string>${scriptPath}</string>${args.map((a) => `\n    <string>${a}</string>`).join("")}
   </array>
-  <key>StartCalendarInterval</key>
+  ${
+    every
+      ? `<key>StartInterval</key><integer>${every}</integer>\n  <key>ProcessType</key><string>Background</string>`
+      : `<key>StartCalendarInterval</key>
   <dict>
     <key>Hour</key><integer>${hour}</integer>
     <key>Minute</key><integer>${minute}</integer>
-  </dict>
+  </dict>`
+  }
   <key>StandardOutPath</key><string>${path.join(logDir, label + ".log")}</string>
   <key>StandardErrorPath</key><string>${path.join(logDir, label + ".err.log")}</string>
   <key>RunAtLoad</key><false/>
@@ -121,6 +194,7 @@ function scheduleLaunchd({ label, scriptPath, args, hour, minute }) {
   }
   execFileSync("launchctl", ["bootstrap", `gui/${uid}`, plistPath], { stdio: "pipe" });
 
+  if (every) return { ok: true, detail: `launchd job "${label}" every ${every / 60} minutes` };
   const time = `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
   return { ok: true, detail: `launchd job "${label}" at ${time} daily` };
 }

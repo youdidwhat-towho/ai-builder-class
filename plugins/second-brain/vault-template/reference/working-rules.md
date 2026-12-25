@@ -126,6 +126,15 @@ cancelled, or a thing was shut off without checking.
 
 ## Working together
 
+**Finished work says so.** When the thing asked for is done, the last lines
+say what was done and where, what is still open, and whose move it is. If
+nothing is left running, they say that too: nothing is running here, safe to
+close. A chat that ends that way has already written its own summary.
+
+**Nobody types a command to be remembered.** Every chat is written down by
+itself, the next chat is told where the last ones stopped, and the list of
+what is being worked on is kept current as the work moves.
+
 **Do the work, then report.** If a fact can be discovered, discover it. If
 you must assume, state the assumption and keep going. A question is for a
 real fork where the answer changes what happens next.

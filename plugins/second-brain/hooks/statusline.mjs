@@ -45,8 +45,8 @@ const ms = d.cost?.total_duration_ms;
 
 function mood(p) {
   if (p == null) return "🚀 on the pad, fueled and ready";
-  if (p >= 60) return "🚨 past 60, say tldr and start fresh";
-  if (p >= 50) return "🛬 getting full, tldr soon";
+  if (p >= 60) return "🚨 past 60, start a fresh chat. This one is saved by itself";
+  if (p >= 50) return "🛬 getting full, start a fresh chat soon";
   if (p >= 40) return "⏳ 40%, say checkpoint now, then keep going";
   if (p >= 30) return "🏔️ heavy now, checkpoint if you have not";
   if (p >= 20) return "💾 20%, good moment to say checkpoint";
