@@ -96,7 +96,7 @@ export function speakers(entry, name = "") {
   const out = [];
   let text = "";
   for (const b of blocks) {
-    if (b?.type === "tool_result") out.push({ who: "RESULT", id: b.tool_use_id, error: !!b.is_error });
+    if (b?.type === "tool_result") out.push({ who: "RESULT", id: b.tool_use_id, error: !!b.is_error, brought: b.content });
     else if (b?.type === "text") text += (text ? "\n" : "") + (b.text || "");
   }
   text = text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "").trim();
@@ -237,6 +237,10 @@ function isSave(b) {
   return b.name === "Bash" && /daily\/[^\s"']*\.md/.test(cmd) && />>?|\btee\b/.test(cmd) && SAVE_WORDS.test(cmd);
 }
 
+/** A step that reads something somebody else wrote: a connected app, a web page. */
+export const OUTSIDE_TOOL = /^(mcp__|Web)|fetch/i;
+const resultText = (c) => (typeof c === "string" ? c : Array.isArray(c) ? c.map((b) => (typeof b?.text === "string" ? b.text : "")).join("\n") : "");
+
 export function readChat(file, name = "") {
   const chat = { id: path.basename(file, ".jsonl"), title: "", events: [], cwd: "", lastSave: -1, saves: 0, last: 0, read: 0 };
   const calls = new Map();
@@ -269,6 +273,10 @@ export function readChat(file, name = "") {
         if (!call) continue;
         call.finished = !s.error;
         call.failed = s.error;
+        // What a look outside brought back is kept for one thing only: to take
+        // its words out of anything that goes to the short summary, and to
+        // check the summary against them. No note ever carries it.
+        if (OUTSIDE_TOOL.test(call.tool)) call.brought = resultText(s.brought).slice(0, 60_000);
         if (call.save && !s.error) {
           chat.lastSave = Math.max(chat.lastSave, chat.events.indexOf(call));
           chat.saves++;

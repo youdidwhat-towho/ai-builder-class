@@ -10,13 +10,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { today, ensureDaily } from "./vault.mjs";
+import { today, ensureDaily, dailyLock } from "./vault.mjs";
 import { kitHome } from "./platform.mjs";
 
 export const QUIET_MIN = 20; // a chat this quiet is written down
 export const LONG_HOURS = 3; // and so is one that has run this long without a note
 export const EVERY_MIN = 15; // how often the timed job looks
-export const CALLS_A_DAY = 30; // short summaries in one day, at most
 
 const mark = (t) => createHash("sha1").update(t).digest("hex");
 const squash = (s) => String(s || "").replace(/\s+/g, " ").trim();
@@ -106,9 +105,12 @@ const clock = (ms) => {
  * A block somebody has changed is theirs now: it is left as it is and a new one
  * goes below it. Nothing else in the daily note is touched.
  *
+ * Nothing else in the note is written over either: see rewrite() below. `gap`
+ * is for the tests.
+ *
  * Returns the daily note's path inside the vault.
  */
-export function putBlock(vault, id, state, { topic, note, stopped, files = [], summary, plainWhy }) {
+export function putBlock(vault, id, state, { topic, note, stopped, files = [], summary, plainWhy }, gap) {
   const short = id.slice(0, 8);
   const [open, close] = [`<!-- chat ${short} -->`, `<!-- /chat ${short} -->`];
   const link = `[[${path.basename(note, ".md")}]]`;
@@ -124,21 +126,120 @@ export function putBlock(vault, id, state, { topic, note, stopped, files = [], s
   const block = lines.join("\n");
   const rel = `daily/${today()}.md`;
   const file = ensureDaily(vault);
-  const body = fs.readFileSync(file, "utf8");
-  const i = body.lastIndexOf(open);
-  const j = i < 0 ? -1 : body.indexOf(close, i);
-  const old = j > i ? body.slice(i, j + close.length) : null;
+  const find = (body) => {
+    const i = body.lastIndexOf(open);
+    const j = i < 0 ? -1 : body.indexOf(close, i);
+    return { i, j, old: j > i ? body.slice(i, j + close.length) : null };
+  };
   // Only the time on the last line moved: nothing to say again.
   const same = (a, b) => a.replace(/\d{1,2}:\d{2} [AP]M/g, "") === b.replace(/\d{1,2}:\d{2} [AP]M/g, "");
-  if (old !== null && state.blockDay === today() && mark(old) === state.blockMark) {
-    if (same(old, block)) return rel;
-    if (fs.readFileSync(file, "utf8") !== body) return rel; // somebody is writing in it this second. Next time.
-    swap(file, body.slice(0, i) + block + body.slice(j + close.length));
-  } else {
-    fs.appendFileSync(file, `${body.endsWith("\n") ? "" : "\n"}\n${block}\n`, "utf8");
-  }
-  Object.assign(state, { blockMark: mark(block), blockDay: today() });
+  // In turn with the kit's other writers of this note. When the turn does not
+  // come, nothing is written and nothing is remembered, so the next look does it.
+  const wrote = dailyLock(() => {
+    for (let n = 0; n < 3; n++) {
+      const body = fs.readFileSync(file, "utf8");
+      const { old } = find(body);
+      const ours = old !== null && state.blockDay === today() && mark(old) === state.blockMark;
+      if (!ours) {
+        fs.appendFileSync(file, `${body.endsWith("\n") ? "" : "\n"}\n${block}\n`, "utf8"); // adding to the end never writes over anything
+        return true;
+      }
+      if (same(old, block)) return false;
+      const done = rewrite(
+        file,
+        (now) => {
+          const at = find(now);
+          return at.old !== null && mark(at.old) === state.blockMark ? now.slice(0, at.i) + block + now.slice(at.j + close.length) : null;
+        },
+        gap
+      );
+      if (done) return true;
+    }
+    return false;
+  });
+  if (wrote) Object.assign(state, { blockMark: mark(block), blockDay: today() });
   return rel;
+}
+
+/** A whole file through one open handle, from its start, however often it is asked. */
+function all(fd) {
+  const buf = Buffer.alloc(Number(fs.fstatSync(fd).size));
+  let got = 0;
+  while (got < buf.length) {
+    const n = fs.readSync(fd, buf, got, buf.length - got, got);
+    if (!n) break;
+    got += n;
+  }
+  return buf.toString("utf8", 0, got);
+}
+
+/**
+ * Write a note again without writing over what somebody else just put in it.
+ * `make` is given the note's text and returns the new text, or null to leave
+ * it. Returns true when the new text is in place.
+ *
+ * The kit's own writers take turns (dailyLock). This is for everybody else: the
+ * person typing in the note, and Claude adding a capture with its own tools.
+ *
+ *   - The note is looked at one last time just before the new one takes its
+ *     place. If it changed, the work starts again from what it holds now.
+ *   - The old note is kept open across that step. Whatever was written into it
+ *     in that instant is still readable there: a line added to its end is
+ *     carried over, and anything else means theirs is the newer text, so the
+ *     change is made again on top of it.
+ *
+ * What is left: a program that swaps a whole new file into place in the same
+ * instant, between the last look and the step itself. Those two are one after
+ * the other with nothing between them. On Windows the old note cannot be kept
+ * open across the step, so there the last look is all there is.
+ *
+ * `gap` is for the tests: it is called at that instant.
+ */
+export function rewrite(file, make, gap) {
+  const tmp = `${file}.${process.pid}.tmp`;
+  const drop = () => fs.rmSync(tmp, { force: true });
+  let theirs = null; // text that is newer than what the file holds, after a step that lost it
+  for (let n = 0; n < 4; n++) {
+    let fd = fs.openSync(file, "r");
+    try {
+      const held = all(fd);
+      const next = make(theirs ?? held);
+      if (next === null) return false;
+      if (next === held) return true;
+      fs.writeFileSync(tmp, next, "utf8");
+      const still = () => String(fs.statSync(file, { bigint: true }).ino) === String(fs.fstatSync(fd, { bigint: true }).ino) && all(fd) === held;
+      if (!still()) {
+        drop();
+        continue;
+      }
+      if (gap) gap();
+      try {
+        fs.renameSync(tmp, file);
+      } catch (err) {
+        if (!/^(EPERM|EACCES|EBUSY)$/.test(err.code)) throw err;
+        // Windows will not put a file in the place of one that is held open.
+        fs.closeSync(fd);
+        fd = null;
+        if (fs.readFileSync(file, "utf8") !== held) {
+          drop();
+          continue;
+        }
+        fs.renameSync(tmp, file);
+        return true;
+      }
+      const was = all(fd); // the note we replaced, as it was when it was replaced
+      if (was === held) return true;
+      if (was.startsWith(held) && theirs === null) {
+        fs.appendFileSync(file, was.slice(held.length), "utf8");
+        return true;
+      }
+      theirs = was;
+    } finally {
+      if (fd !== null) fs.closeSync(fd);
+      drop();
+    }
+  }
+  return false;
 }
 
 /* ---------- what the next chat is told ---------- */

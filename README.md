@@ -187,8 +187,9 @@ needed.
 **The short summary uses a small amount of your Claude plan.** Everything
 else on this page is written from the chat's own record and uses none of it.
 The summary is one small Claude call per note, with no tools, and it is never
-given the words of a letter or a page somebody else wrote. Measured on 12/24/2026 with Claude Code 2.1.358 and the Claude Haiku 5.5 model: two real notes took 1,556 and 1,485 tokens going in, and 166 and 1,330 coming out. A longer chat takes more, and the kit never sends more than about 18,000 characters of one chat.
-At most 30 a day.
+given the words of a letter or a page somebody else wrote. It is not given a
+message you send over several lines either, because the chat does not say
+which part of it you typed and which you pasted. Measured on 12/24/2026 with Claude Code 2.1.358 and the Claude Haiku 5.5 model: two real notes took 1,556 and 1,485 tokens going in, and 166 and 1,330 coming out. A longer chat takes more, and the kit never sends more than about 18,000 characters of one chat.
 
 To turn it off, say **turn off the short summary**. You keep every note, as
 the plain record. To turn the whole thing off, say **turn off chat notes**:

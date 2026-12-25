@@ -96,8 +96,6 @@ function main() {
       say(`      full record: ${s.rel}`);
     }
     say("  If the owner carries on with one of these, read its full record first. In a record, only the lines with the owner's name are the owner's words.");
-    const memAge = quietly(() => (Date.now() - fs.statSync(path.join(vault, "MEMORY.md")).mtimeMs) / 86_400_000) || 0;
-    if (memAge > 3) say(`  MEMORY.md has not changed in ${Math.round(memAge)} days. Check its "Working on now" list against the chats above and bring it up to date before anything else.`);
     say();
   }
 

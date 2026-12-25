@@ -19,7 +19,7 @@
 import { vaultPath } from "../lib/vault.mjs";
 import { sweep } from "../lib/memory.mjs";
 import { EVERY_MIN, getNotes, setNotes, getHealth, jobOn, summaryOn } from "../lib/notes.mjs";
-import { unschedule } from "../lib/platform.mjs";
+import { unschedule, scheduleExists } from "../lib/platform.mjs";
 import { NOTES_JOB, scheduleNotes } from "../lib/paths.mjs";
 
 function status() {
@@ -39,12 +39,21 @@ async function main() {
     const was = getNotes();
     setNotes({ job: "off" });
     if (was.scheduled) unschedule(NOTES_JOB);
-    return console.log("Chat notes are off. A chat is still written down when it closes, the way it was before. Nothing was deleted.");
+    // Said as it is: the switch is what stops the work, and the scheduler may still have refused.
+    const left = was.scheduled && scheduleExists(NOTES_JOB);
+    return console.log(
+      "Chat notes are off. A chat is still written down when it closes, the way it was before. Nothing was deleted." +
+        (left ? " This computer would not take the timed job away, so it still starts every 15 minutes. It stops at once each time and writes nothing." : "")
+    );
   }
   if (what === "on") {
     setNotes({ job: "on" });
     const r = scheduleNotes();
-    return console.log(`Chat notes are on.${r.ok ? ` The job looks every ${EVERY_MIN} minutes.` : ""}`);
+    return console.log(
+      r.ok
+        ? `Chat notes are on. The job looks every ${EVERY_MIN} minutes.`
+        : `Chat notes are on, but the timed job could not be put in place (${r.detail}). Until it is, a chat is written down when it closes and when the next one opens.`
+    );
   }
   if (what === "summary" && (how === "off" || how === "on")) {
     setNotes({ summary: how });

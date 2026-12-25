@@ -21,13 +21,12 @@ Six things, all in chats you open in your second brain folder:
 - **One place to look.** Every chat written down gets a short block in that
   day's daily note, with a link to the full record.
 - **"Working on now" stays current.** Claude changes that list as work starts,
-  finishes or gets stuck, and the greeting says when it has gone stale.
+  finishes or gets stuck.
 - **A short summary.** Each block leads with Decided, Done, Open and Whose
   move.
 
 **This changes one promise.** Until now the memory features used none of your
-Claude plan. The short summary does: one small Claude call per note, at most
-30 a day. Measured on 12/24/2026 with Claude Code 2.1.358 and the Claude Haiku 5.5 model: two real notes took 1,556 and 1,485 tokens going in, and 166 and 1,330 coming out. A longer chat takes more, and the kit never sends more than about 18,000 characters of one chat. You are told once, in the chat. To turn it off, say "turn off the short
+Claude plan. The short summary does: one small Claude call per note. Measured on 12/24/2026 with Claude Code 2.1.358 and the Claude Haiku 5.5 model: two real notes took 1,556 and 1,485 tokens going in, and 166 and 1,330 coming out. A longer chat takes more, and the kit never sends more than about 18,000 characters of one chat. You are told once, in the chat. To turn it off, say "turn off the short
 summary", and the notes carry on as the plain record. Everything else still
 uses none of your plan.
 
@@ -38,8 +37,19 @@ why. The reason is said once in a greeting and not again.
 
 **A stranger's letter stays a stranger's.** The words of anything pasted in or
 sent in by somebody else are left out of the call, so they cannot be copied.
-The call has no tools, so a letter cannot make it do anything. An answer that
-carries seven words in a row from a sender is thrown away.
+So are the words a connected app or a web page brought back, and any stretch
+where Claude quotes one of those. A message you send over several lines is
+left out as well, because the chat does not say which part you typed and
+which you pasted: only what you type on one line counts as yours. The call
+has no tools, so a letter cannot make it do anything. An answer that carries
+seven words in a row from a sender is thrown away. And a line under Decided
+has to share its words with something you typed yourself, or it is moved
+under Open as a thing to check. That last check looks at words, not at
+meaning, so read a summary as Claude's note, never as your signature.
+
+**Nothing in a daily note is written over.** Everything the kit writes there
+takes turns, and a chat's block is brought up to date only after a last look
+that the note has not changed.
 
 Nothing here leaves your computer except the one call to Claude, and nothing
 is written outside your own vault. "Turn off chat notes" switches the timed

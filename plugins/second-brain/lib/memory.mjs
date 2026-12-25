@@ -28,7 +28,7 @@ import { today, now, read, ledger } from "./vault.mjs";
 import { kitHome } from "./platform.mjs";
 import { saveFiles, hideKeys } from "./git.mjs";
 import { personCouldBeHere, personOpenedIt, readChat, leftover, touchedSince, fullness, squash, cut } from "./chat.mjs";
-import { QUIET_MIN, LONG_HOURS, CALLS_A_DAY, getNotes, setNotes, jobOn, summaryOn, stampHealth, putBlock } from "./notes.mjs";
+import { QUIET_MIN, LONG_HOURS, getNotes, setNotes, jobOn, summaryOn, stampHealth, putBlock } from "./notes.mjs";
 import { findClaude, summaryInput, promptFor, askClaude, checkSummary } from "./summary.mjs";
 
 const DAY = 86_400_000;
@@ -48,7 +48,22 @@ function getState(id) {
   }
 }
 
-function putState(id, state) {
+/**
+ * Write a chat's bookkeeping. With `before`, what this writer started from,
+ * only what it changed is written, on top of whatever is there now. So a
+ * writer that could not wait its turn never puts an older copy of somebody
+ * else's fields back.
+ */
+function putState(id, state, before = null) {
+  if (before) {
+    const now = getState(id);
+    for (const k of new Set([...Object.keys(before), ...Object.keys(state)])) {
+      if (JSON.stringify(before[k]) === JSON.stringify(state[k])) continue;
+      if (k in state) now[k] = state[k];
+      else delete now[k];
+    }
+    state = now;
+  }
   fs.mkdirSync(chatsDir(), { recursive: true });
   const tmp = `${stateFile(id)}.${process.pid}`;
   fs.writeFileSync(tmp, JSON.stringify(state), "utf8");
@@ -59,8 +74,10 @@ function putState(id, state) {
  * One writer per chat at a time. The timed job and a chat's own hooks both
  * keep this chat's bookkeeping, and whoever wrote second used to win.
  *
- * A hook waits a moment and then goes ahead anyway, because the chat matters
- * more. The job does not wait: it comes back in 15 minutes.
+ * A hook, and a chat that is opening, wait a moment and then go ahead anyway,
+ * because the chat matters more. Whoever goes ahead without its turn writes
+ * only the fields it changed (putState). The job does not wait: it comes back
+ * in 15 minutes.
  */
 function held(id, waitMs, fn, must = false) {
   const dir = path.join(chatsDir(), `${id}.lock`);
@@ -306,7 +323,8 @@ export const PLAN_NOTICE =
 
 function turnEnded_(p, vault) {
   const id = p.session_id;
-  const state = { ...getState(id), id, vault, file: p.transcript_path, pid: Number(process.env.CLAUDE_PID) || 0, person: true, closed: false };
+  const before = getState(id);
+  const state = { ...structuredClone(before), id, vault, file: p.transcript_path, pid: Number(process.env.CLAUDE_PID) || 0, person: true, closed: false };
   const seen = touchedSince(p.transcript_path, state.offset || 0, vault);
   state.offset = seen.offset;
   const out = {};
@@ -326,7 +344,7 @@ function turnEnded_(p, vault) {
       if (w) {
         files.push(w.note, ...(w.daily ? [w.daily] : []));
         state.handoff = "asked";
-        putState(id, state); // on record before a word is said, so it can never be said twice
+        putState(id, state, before); // on record before a word is said, so it can never be said twice
         out.hookSpecificOutput = { hookEventName: "Stop", additionalContext: handoffText(f, w, ownerName(vault)) };
       }
     }
@@ -340,7 +358,7 @@ function turnEnded_(p, vault) {
     setNotes({ told: { ...n.told, plan: today() } });
     out.systemMessage = [out.systemMessage, PLAN_NOTICE].filter(Boolean).join("\n");
   }
-  putState(id, state);
+  putState(id, state, before);
   return Object.keys(out).length ? out : null;
 }
 
@@ -372,8 +390,12 @@ export function chatEnded(p, vault, why = "close") {
 }
 
 function putDown(id, vault, file, why, more = {}) {
-  const state = { ...getState(id), id, vault, file, ...more };
+  const before = getState(id);
+  const state = { ...structuredClone(before), id, vault, file, ...more };
   try {
+    // How much of the record this look is about to read. A line that arrives
+    // while the note is being written is not in it, so it is not counted as seen.
+    const size = fs.statSync(file).size;
     const seen = touchedSince(file, state.offset || 0, vault);
     state.offset = seen.offset;
     const w = writeDown(vault, file, id, state, why);
@@ -381,13 +403,13 @@ function putDown(id, vault, file, why, more = {}) {
     delete state.trouble;
     const what = { shorten: "saved before a chat was shortened", cutoff: "saved after a chat was cut off", quiet: "saved a chat that went quiet", long: "saved a chat that ran long" }[why] || "saved when a chat closed";
     save(vault, state, [...seen.files, ...(w ? [w.note, ...(w.daily ? [w.daily] : [])] : [])], what);
-    state.size = fs.statSync(file).size;
+    state.size = size;
     return w;
   } catch (err) {
     state.trouble = squash(err.message).slice(0, 200);
     return null;
   } finally {
-    putState(id, state);
+    putState(id, state, before);
   }
 }
 
@@ -419,18 +441,23 @@ function otherChats(me) {
 export function chatOpened(p, vault) {
   if (!goodId(p.session_id) || !personCouldBeHere(p, vault)) return null;
   const lines = [];
-  const { trouble, ...me } = getState(p.session_id);
-  if (p.source === "compact" && me.shortened)
-    lines.push(`THIS CHAT WAS JUST SHORTENED. What was said before is in ${me.shortened}. Read it before relying on an earlier detail. Only the lines with the owner's name are the owner's words.`);
-  putState(p.session_id, { ...me, id: p.session_id, vault, file: p.transcript_path, pid: Number(process.env.CLAUDE_PID) || 0, closed: false, began: me.began || Date.now() });
+  // In turn with the timed job and this chat's own hooks, like every other writer.
+  let bad = held(p.session_id, 1500, () => {
+    const before = getState(p.session_id);
+    const { trouble, ...me } = before;
+    if (p.source === "compact" && me.shortened)
+      lines.push(`THIS CHAT WAS JUST SHORTENED. What was said before is in ${me.shortened}. Read it before relying on an earlier detail. Only the lines with the owner's name are the owner's words.`);
+    putState(p.session_id, { ...me, id: p.session_id, vault, file: p.transcript_path, pid: Number(process.env.CLAUDE_PID) || 0, closed: false, began: me.began || Date.now() }, before);
+    return trouble;
+  });
   rememberClaude();
-  let bad = trouble;
   for (const { id, at } of otherChats(p.session_id)) {
     if (bad || Date.now() - at > 7 * DAY) break;
-    const { trouble: t, ...s } = getState(id);
+    const before = getState(id);
+    const { trouble: t, ...s } = before;
     if (!t) continue;
     bad = t;
-    putState(id, s);
+    putState(id, s, before); // takes the one field away and leaves the rest as it is now
   }
   if (bad) lines.push(`NOTES PROBLEM: an earlier chat could not be written down (${bad}). Tell the owner once, in one plain line.`);
   return lines;
@@ -476,6 +503,7 @@ export async function sweep(vault, me = "", { limit = 3, timer = false, ask = as
     let wrote = 0;
     for (const { id, at } of otherChats(me)) {
       held(id, 0, () => {
+       try {
         const s = getState(id);
         const there = !!s.file && fs.existsSync(s.file);
         // Our own bookkeeping, kept as long as Claude Code keeps the chat: it is
@@ -502,31 +530,48 @@ export async function sweep(vault, me = "", { limit = 3, timer = false, ask = as
         if (!(t.closed || quiet || t.noteWhy === "long") || now - (t.notedAt || 0) > 2 * DAY) return;
         const g = gather(vault, t.file, t, isLong(t.noteWhy));
         if (g && g.content === t.plainMark) due.push({ id, for: g.content, owner: g.owner, ...summaryInput(g.rest.rest, g.owner, g.rest.files) });
+       } catch {
+        // one chat that cannot be read does not stop the look at the others
+       }
       }, true);
     }
 
     let summary = summaryOn(n) ? null : { state: "off" };
     const command = due.length ? findClaude() : null;
     for (const d of due.slice(0, limit)) {
-      const c = getNotes().calls;
-      const used = c?.day === today() ? c.n : 0;
-      if (used >= CALLS_A_DAY) {
-        summary = { state: "failed", why: `today's limit of ${CALLS_A_DAY} short summaries was reached` };
+      // Both switches are read again before every call: turned off a moment ago means not one more.
+      const cur = getNotes();
+      if (!summaryOn(cur)) {
+        summary = { state: "off" };
         break;
       }
+      // The try is on record before Claude is asked. Whatever goes wrong after
+      // that, this chat is not asked about, and paid for, a second time.
+      const go = held(d.id, 3000, () => {
+        const before = getState(d.id);
+        if (before.plainMark !== d.for) return false; // the chat moved on
+        const s = { ...before, sumTried: d.for };
+        delete s.sumWhy;
+        putState(d.id, s, before);
+        return true;
+      }, true);
+      if (!go) continue;
+      const used = cur.calls?.day === today() ? cur.calls.n : 0;
       if (command) setNotes({ calls: { day: today(), n: used + 1 } });
       const a = await ask(command, promptFor(d.owner, d.text), { model: n.model || "haiku" });
-      const r = a.ok ? checkSummary(a.text, d.outside) : a;
+      const r = a.ok ? checkSummary(a.text, d.outside, { own: d.own, owner: d.owner }) : a;
       held(d.id, 3000, () => {
-        const s = getState(d.id);
-        if (s.plainMark !== d.for) return; // the chat moved on while Claude was answering
-        s.sumTried = d.for;
-        delete s.sumWhy;
+        const before = getState(d.id);
+        if (before.plainMark !== d.for) return; // the chat moved on while Claude was answering
+        const s = structuredClone(before);
         if (r.ok) s.sum = { for: d.for, text: r.text, at: Date.now() };
         else if (!r.nothing) s.sumWhy = r.why;
-        const w = writeDown(vault, s.file, d.id, s, s.noteWhy);
-        if (w) save(vault, s, [w.note, ...(w.daily ? [w.daily] : [])], "saved a chat's short summary");
-        putState(d.id, s);
+        try {
+          const w = writeDown(vault, s.file, d.id, s, s.noteWhy);
+          if (w) save(vault, s, [w.note, ...(w.daily ? [w.daily] : [])], "saved a chat's short summary");
+        } finally {
+          putState(d.id, s, before);
+        }
       }, true);
       summary = r.ok || r.nothing ? { state: "ok", model: a.model, usage: a.usage } : { state: "failed", why: r.why };
       if (!a.ok) break; // the same answer is waiting for every other chat

@@ -22,7 +22,7 @@ import {
   daysAgo,
   dailyFile,
   ensureDaily,
-  appendDaily,
+  addToDaily,
   listNotes,
   backupState,
 } from "../lib/vault.mjs";
@@ -49,7 +49,7 @@ function main() {
   }
 
   const nudge = pickNudge(vault);
-  fs.appendFileSync(file, `\n<!-- heartbeat -->\n**Your brain noticed:** ${nudge}\n`, "utf8");
+  addToDaily(file, `\n<!-- heartbeat -->\n**Your brain noticed:** ${nudge}\n`);
   stamp(vault);
   console.log("heartbeat: " + nudge);
 }

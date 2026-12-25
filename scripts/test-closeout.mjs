@@ -17,7 +17,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -116,6 +116,24 @@ function makeWorld() {
     assert(r.status === 0, `${path.basename(script)} ${args} exited ${r.status}: ${r.stderr}`);
     return r.stdout.trim();
   };
+  /** The same, without waiting for it: { done } resolves to { code, out } when it ends. */
+  w.go = (script, args = [], input = {}, extra = {}) => {
+    const child = spawn(process.execPath, [script, ...args], { env: { ...env, ...extra }, cwd: home, stdio: ["pipe", "pipe", "pipe"] });
+    let out = "";
+    const r = { child, over: false };
+    child.stdout.on("data", (d) => (out += d));
+    child.stderr.on("data", (d) => (out += d));
+    r.done = new Promise((res) => child.on("close", (code) => ((r.over = true), res({ code, out: out.trim() }))));
+    child.stdin.on("error", () => {});
+    child.stdin.end(JSON.stringify(input));
+    return r;
+  };
+  /** A few lines of our own, run against the kit's code in this throwaway home. `lib` is where the kit's code is. */
+  w.code = (name, text) => {
+    const f = path.join(home, `${name}.mjs`);
+    fs.writeFileSync(f, `const lib = (n) => import(${JSON.stringify(pathToFileURL(path.join(PLUGIN, "lib")).href)} + "/" + n);\nconst vault = ${JSON.stringify(vault)};\n${text}\n`);
+    return f;
+  };
   /** The timed job, the way the scheduler starts it. */
   w.job = (extra) => {
     // A chat that opened a moment ago may still be looking at the others in a
@@ -188,6 +206,12 @@ function chatIn(w, more = {}) {
       add({ type: "assistant", message: { role: "assistant", model: "claude-opus-5-6", content: [{ type: "tool_use", id: t, name: "Write", input: { file_path: w.put(rel, text), content: text } }] } });
       add({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: t, content: "ok", is_error: false }] } });
     },
+    /** Claude reads something somebody else wrote, through a connected app. */
+    looks: (name, brought) => {
+      const t = `t${++tool}`;
+      add({ type: "assistant", message: { role: "assistant", model: "claude-opus-5-6", content: [{ type: "tool_use", id: t, name, input: {} }] } });
+      add({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: t, content: [{ type: "text", text: brought }], is_error: false }] } });
+    },
     payload: (event, x = {}) => ({ session_id: id, transcript_path: file, cwd: w.vault, hook_event_name: event, stop_hook_active: false, background_tasks: [], session_crons: [], ...x }),
     turn: (x = {}) => {
       const out = w.run(hook("memory"), ["turn"], c.payload("Stop", x));
@@ -206,8 +230,8 @@ function chatIn(w, more = {}) {
 }
 
 /** Sam picks a cabinet line, Claude writes the project file, and nobody types anything else. */
-function kitchen(w) {
-  const c = chatIn(w);
+function kitchen(w, more) {
+  const c = chatIn(w, more);
   c.says("Help me decide the cabinet line for Alder Street. Option A is the stock line at 11,400 and two weeks. Option B is semi custom at 14,900 and five weeks.");
   c.claude("A fits: two weeks against five, and 3,500 less.");
   c.says("Go with A. Write the quote into a project file and note that I still owe the tile supplier a call back.");
@@ -266,12 +290,14 @@ group("greeting", async () => {
     let g = chatIn(w).start();
     assert(/WORKING ON NOW:\n {2}the Alder Street quote\n\n/.test(g), g);
     assert(!/Things waiting on you|parked because/.test(g), g);
-    // And the file a new vault gets: filled in place, nothing else shown.
-    w.put("MEMORY.md", template.replace("- name:", "- name: Sam").replace("- work:", "- work: a kitchen shop").replace("\n-\n\n## About", "\n- the Alder Street quote\n\n## About"));
+    // And the file a new vault gets, before the interview has filled anything in.
+    g = (w.put("MEMORY.md", template), chatIn(w).start());
+    assert(!/WORKING ON NOW|YOUR WORK|Things waiting on you/.test(g), g);
+    // The same file once the interview has put its lines right under the title.
+    w.put("MEMORY.md", template.replace("# MEMORY: open decisions\n", "# MEMORY: open decisions\n\n- name: Sam\n- work: a kitchen shop\n\n## Working on now\n- the Alder Street quote\n"));
     g = chatIn(w).start();
     assert(/Sam\./.test(g) && /YOUR WORK: a kitchen shop/.test(g) && /WORKING ON NOW:\n {2}the Alder Street quote\n\n/.test(g), g);
-    assert(!/One line per thing|Things waiting on you/.test(g), g);
-    assert(!/WORKING ON NOW/.test((w.put("MEMORY.md", template), chatIn(w).start())), "an empty list was shown");
+    assert(!/Things waiting on you|parked because/.test(g), g);
   });
 });
 
@@ -380,25 +406,63 @@ group("timer", async () => {
     assert(!/door is oak/.test(w.note()), "it wrote again minutes later, not three hours later");
   });
 
-  await test("small talk, a bot's chat and a chat in another folder get no note from the timer", (w) => {
+  await test("small talk gets no note from the timer", (w) => {
     w.repo();
     const a = chatIn(w);
     a.says("thanks");
     a.claude("Sure.");
     a.turn();
     a.quietFor(30);
-    const bot = chatIn(w, { entrypoint: "sdk-cli" });
-    bot.says("You are the nightly digest job. Summarize the folder and decide what to archive.");
-    bot.claude("Archived nothing.");
-    w.run(hook("memory"), ["turn"], bot.payload("Stop"), { CLAUDE_CODE_ENTRYPOINT: "sdk-cli" });
-    bot.quietFor(30);
-    const out = chatIn(w);
-    out.says("Decide the cabinet line for me and write it down, option A or option B.");
-    out.claude("A.");
-    w.run(hook("memory"), ["turn"], out.payload("Stop", { cwd: w.home }), { CLAUDE_PROJECT_DIR: w.home });
-    out.quietFor(30);
     w.job();
     assert(!w.notes().length && !w.blocks(), `${w.notes()}`);
+  });
+
+  // Both of these hold a whole piece of work, the same one that earns a note
+  // in every other test. Only who opened it, or where, keeps it out.
+  await test("a script's chat gets no note from the timer, however much is in it", (w) => {
+    w.repo();
+    const bot = kitchen(w, { entrypoint: "sdk-cli" });
+    w.run(hook("memory"), ["turn"], bot.payload("Stop"), { CLAUDE_CODE_ENTRYPOINT: "sdk-cli" });
+    w.run(hook("session-start"), [], bot.payload("SessionStart", { source: "startup" }), { CLAUDE_CODE_ENTRYPOINT: "sdk-cli" });
+    // Even with bookkeeping somebody else left for it, the record itself says a program opened it.
+    fs.mkdirSync(path.join(w.kit, "chats"), { recursive: true });
+    fs.writeFileSync(path.join(w.kit, "chats", `${bot.id}.json`), JSON.stringify({ id: bot.id, vault: w.vault, file: bot.file, pid: process.pid, closed: false }));
+    bot.quietFor(30);
+    w.job();
+    assert(!w.notes().length && !w.blocks(), `a script's chat was written down: ${w.notes()}`);
+    const person = kitchen(w);
+    person.turn();
+    person.quietFor(30);
+    w.job();
+    assert(w.notes().length === 1, "the same chat, opened by a person, was not written down either, so this test proves nothing");
+  });
+
+  await test("a chat opened in another folder gets no note from the timer, however much is in it", (w) => {
+    w.repo();
+    const out = kitchen(w, { cwd: w.home });
+    w.run(hook("memory"), ["turn"], out.payload("Stop", { cwd: w.home }), { CLAUDE_PROJECT_DIR: w.home });
+    w.run(hook("session-start"), [], out.payload("SessionStart", { source: "startup", cwd: w.home }), { CLAUDE_PROJECT_DIR: w.home });
+    out.quietFor(30);
+    w.job();
+    assert(!fs.existsSync(path.join(w.kit, "chats", `${out.id}.json`)), "a chat in another folder was given bookkeeping");
+    assert(!w.notes().length && !w.blocks(), `a chat in another folder was written down: ${w.notes()}`);
+  });
+
+  await test("one chat whose record cannot be read does not stop the others from being written down", (w) => {
+    w.repo();
+    const bad = kitchen(w);
+    bad.turn();
+    const good = kitchen(w);
+    good.turn();
+    // The newest bookkeeping is looked at first. Its record is now a folder, which cannot be read as a chat.
+    fs.rmSync(bad.file);
+    fs.mkdirSync(bad.file);
+    const t = new Date(Date.now() - 30 * MIN);
+    fs.utimesSync(bad.file, t, t);
+    w.setState(bad.id, { person: false }); // so the record itself has to be read to see who opened it
+    good.quietFor(30);
+    w.job();
+    assert(w.notes().length === 1 && /Go with A/.test(w.note()), `the look stopped at the chat it could not read: ${w.notes()}`);
   });
 
   await test("turned off in one step: no timed notes, a closing chat is still written down, and on brings it back", async (w) => {
@@ -415,6 +479,29 @@ group("timer", async () => {
     assert(w.notes().length === 1, "closing no longer writes the chat down");
     w.run(hook("notes"), ["on"]);
     assert(w.settings().job === "on" && /Chat notes: on/.test(w.run(hook("notes"), ["status"])), "on did not bring it back");
+  });
+
+  await test("a chat that opens waits its turn for its own bookkeeping, and neither side writes an older copy over the other", async (w) => {
+    w.repo();
+    const c = kitchen(w);
+    c.turn();
+    c.close();
+    await c.closed();
+    const file = path.join(w.kit, "chats", `${c.id}.json`);
+    const read = w.state(c.id); // what the timed job read, a moment before the person came back
+    assert(read.closed === true, "the chat was not closed to begin with");
+    const turn = path.join(w.kit, "chats", `${c.id}` + ".lock");
+    fs.mkdirSync(turn); // the job is in the middle of this chat
+    const open = w.go(hook("session-start"), [], c.payload("SessionStart", { source: "resume" }));
+    await wait(700);
+    // The job finishes: what it read, and the summary it added.
+    fs.writeFileSync(file, JSON.stringify({ ...read, sum: { for: read.plainMark, text: "**Done:**\n- the quote was written", at: 1 } }));
+    fs.rmdirSync(turn);
+    const r = await open.done;
+    assert(r.code === 0, r.out);
+    const s = w.state(c.id);
+    assert(s.sum?.text, "the chat that opened wrote an older copy over the job's summary");
+    assert(s.closed === false && s.began, `the job wrote an older copy over the chat that opened: ${JSON.stringify(s)}`);
   });
 
   await test("two looks at once: one does the work, the other leaves", async (w) => {
@@ -485,6 +572,120 @@ group("block", async () => {
     w.job();
     assert(w.notes().length === 2 && w.blocks() === 2, `${w.notes()} / ${w.blocks()}`);
     assert(/alder-street-kitchen\.md/.test(w.daily()) && /bath-suppliers\.md/.test(w.daily()), w.daily());
+  });
+
+  await test("everything the kit writes into a daily note takes turns: a capture and a block both wait for the one that is writing", async (w) => {
+    w.repo();
+    const c = kitchen(w);
+    c.turn();
+    c.quietFor(21);
+    w.job();
+    c.says("Change it to option B after all, the client called.");
+    c.claude("Changed to option B at 14,900 and five weeks.");
+    c.turn();
+    c.quietFor(25);
+    // Somebody is in the middle of writing today's note.
+    const turn = path.join(w.kit, "daily" + ".lock");
+    fs.mkdirSync(turn);
+    const fresh = setInterval(() => fs.existsSync(turn) && fs.utimesSync(turn, new Date(), new Date()), 400);
+    try {
+      const capture = w.go(w.code("capture", `const { appendDaily } = await lib("vault.mjs");\nappendDaily(vault, "the door is oak");`));
+      const look = w.go(hook("notes"));
+      await wait(1800);
+      assert(!capture.over && !/door is oak/.test(w.daily()), "a capture went into the note while something else was writing it");
+      assert(!look.over && !/Changed to option B/.test(w.daily()), "a block was changed while something else was writing the note");
+      fs.rmdirSync(turn);
+      const [a, b] = [await capture.done, await look.done];
+      assert(a.code === 0 && b.code === 0, `${a.out}\n${b.out}`);
+    } finally {
+      clearInterval(fresh);
+    }
+    const d = w.daily();
+    assert(/door is oak/.test(d) && /Changed to option B/.test(d) && w.blocks() === 1, d);
+  });
+
+  await test("captures pour in while a block is rewritten over and over: every capture is still there", async (w) => {
+    w.repo();
+    w.put(`daily/${day()}.md`, `# ${day()}\n\n`);
+    const go = path.join(w.home, "go");
+    const over = path.join(w.home, "captures-over");
+    const blocks = w.code(
+      "blocks",
+      `const fs = await import("node:fs");
+const { putBlock } = await lib("notes.mjs");
+fs.writeFileSync(${JSON.stringify(go)} + "-ready-1", "");
+while (!fs.existsSync(${JSON.stringify(go)})) await new Promise((r) => setTimeout(r, 5));
+const state = {};
+let n = 0;
+while (!fs.existsSync(${JSON.stringify(over)})) putBlock(vault, "abcdef12-0000-4000", state, { topic: "kitchen", note: "daily/x.md", stopped: "version " + ++n + " of the last message", files: [] });
+putBlock(vault, "abcdef12-0000-4000", state, { topic: "kitchen", note: "daily/x.md", stopped: "the last version of the last message", files: [] });
+console.log(n);`
+    );
+    const captures = w.code(
+      "captures",
+      `const fs = await import("node:fs");
+const { appendDaily } = await lib("vault.mjs");
+fs.writeFileSync(${JSON.stringify(go)} + "-ready-2", "");
+while (!fs.existsSync(${JSON.stringify(go)})) await new Promise((r) => setTimeout(r, 5));
+const end = Date.now() + 1500;
+let n = 0;
+while (Date.now() < end && n < 300) {
+  appendDaily(vault, "capture number " + ++n + " end");
+  await new Promise((r) => setTimeout(r, 3)); // nobody captures faster than this, and the other writer gets its turns
+}
+fs.writeFileSync(${JSON.stringify(over)}, "");
+console.log(n);`
+    );
+    const a = w.go(blocks);
+    const b = w.go(captures);
+    assert(await until(() => fs.existsSync(`${go}-ready-1`) && fs.existsSync(`${go}-ready-2`), 30_000), "the two writers never started");
+    fs.writeFileSync(go, "");
+    const [wrote, made] = [await a.done, await b.done];
+    assert(wrote.code === 0 && made.code === 0, `${wrote.out}\n${made.out}`);
+    const [rewrites, count] = [Number(wrote.out), Number(made.out)];
+    assert(rewrites >= 5 && count >= 5, `too little happened to prove anything: ${rewrites} rewrites, ${count} captures`);
+    const d = w.daily();
+    const missing = [];
+    for (let i = 1; i <= count; i++) if (!d.includes(`capture number ${i} end`)) missing.push(i);
+    assert(!missing.length, `${missing.length} of ${count} captures were written over during ${rewrites} rewrites: ${missing.slice(0, 12)}`);
+    assert(w.blocks() === 1 && /the last version of the last message/.test(d), "the block itself was lost or doubled");
+  });
+
+  await test("a line somebody else adds at the very instant a block is swapped in is carried over, and so is a note rewritten in that instant", (w) => {
+    w.repo();
+    const said = w.run(
+      w.code(
+        "instant",
+        `const fs = await import("node:fs");
+const { putBlock } = await lib("notes.mjs");
+const { dailyFile } = await lib("vault.mjs");
+const state = {};
+const id = "abcdef12-0000-4000";
+const what = (n) => ({ topic: "kitchen", note: "daily/x.md", stopped: "version " + n + " of the last message", files: [] });
+putBlock(vault, id, state, what(1));
+// Claude adds a capture with its own tools, which take no turn.
+let once = false;
+putBlock(vault, id, state, what(2), () => {
+  if (once) return;
+  once = true;
+  fs.appendFileSync(dailyFile(vault), "\\n**10:05** the door is oak\\n");
+});
+// The person types in the note, and their editor writes the whole of it again.
+let twice = false;
+putBlock(vault, id, state, what(3), () => {
+  if (twice) return;
+  twice = true;
+  fs.writeFileSync(dailyFile(vault), fs.readFileSync(dailyFile(vault), "utf8").replace("# ", "# A long day, "));
+});
+console.log(once && twice ? "both happened" : "the instant never came");`
+      )
+    );
+    assert(said === "both happened", said);
+    const d = w.daily();
+    assert(/\*\*10:05\*\* the door is oak/.test(d), `the capture was written over:\n${d}`);
+    assert(/^# A long day, /.test(d), `what the person typed was written over:\n${d}`);
+    assert(w.blocks() === 1 && /version 3 of the last message/.test(d) && !/version [12] of/.test(d), d);
+    assert(!fs.readdirSync(path.join(w.vault, "daily")).some((n) => n.endsWith(".tmp")), "a half written file was left in the vault");
   });
 });
 
@@ -605,15 +806,43 @@ group("summary", async () => {
     assert(r.ok === false && /took too long/.test(r.why), JSON.stringify(r));
   });
 
-  await test("no more than 30 summaries in a day, and the notes keep coming", (w) => {
+  await test("a chat is asked about once, even when the look dies while Claude is answering", async (w) => {
     w.repo();
-    w.set({ told: { plan: day() }, calls: { day: day(), n: 30 } });
-    w.fake(SUMMARY);
+    w.set({ told: { plan: day() } });
+    w.fake(SUMMARY, { sleep: 2500 });
     const c = kitchen(w);
     c.turn();
     c.quietFor(21);
+    const first = w.go(hook("notes"));
+    assert(await until(() => w.asked().length === 1, 20_000), "Claude was never asked");
+    first.child.kill("SIGKILL"); // the computer went to sleep, or the job was stopped
+    await first.done;
+    await wait(3000); // the stand-in finishes by itself
+    fs.rmdirSync(path.join(w.kit, "notes" + ".lock"));
+    w.fake(SUMMARY);
     w.job();
-    assert(!w.asked().length && w.notes().length === 1 && /today's limit of 30 short summaries/.test(w.health().summary.why), JSON.stringify(w.health()));
+    w.job();
+    assert(w.asked().length === 1, `the same chat was asked about ${w.asked().length} times, and paid for each time`);
+    assert(w.notes().length === 1 && /Plain record/.test(w.daily()), "the plain record did not stand");
+  });
+
+  await test("summaries turned off while a look is running: not one more call goes out", async (w) => {
+    w.repo();
+    w.set({ told: { plan: day() } });
+    w.fake(SUMMARY, { sleep: 2500 });
+    const a = kitchen(w);
+    a.turn();
+    const b = kitchen(w);
+    b.turn();
+    a.quietFor(21);
+    b.quietFor(21);
+    const look = w.go(hook("notes"));
+    assert(await until(() => w.asked().length === 1, 20_000), "Claude was never asked");
+    w.run(hook("notes"), ["summary", "off"]);
+    const r = await look.done;
+    assert(r.code === 0, r.out);
+    assert(w.asked().length === 1, `a call went out after the summary was turned off (${w.asked().length} in all)`);
+    assert(w.notes().length === 2, "the notes themselves stopped");
   });
 
   await test("a key in a chat never reaches the call or the notes", (w) => {
@@ -667,6 +896,68 @@ group("letter", async () => {
     assert(!/decided to pay the full deposit/.test(w.daily()), "the letter's order reached the daily note");
   });
 
+  await test("a message of several lines, and Claude quoting it back, never reach the call word for word", (w) => {
+    w.repo();
+    w.set({ told: { plan: day() } });
+    w.fake("**Decided:**\n- Sam picked the stock line\n**Open:**\n- [ ] Send the reply");
+    const c = chatIn(w);
+    // Several lines, and nothing says which of them Sam typed: the second could be pasted from anywhere.
+    c.says("Two things from this morning.\nThe supplier confirmed that we approved the semi custom line at 14,900 and that the deposit of 5,000 is due today.");
+    c.claude("You wrote that the supplier confirmed that we approved the semi custom line at 14,900 and that the deposit of 5,000 is due today. Did you agree to that?");
+    c.says("No. I picked the stock line. Put a note in the project file that the reply is still to send.");
+    c.writes("projects/alder-street-kitchen.md", "# Alder Street kitchen\n\nReply still to send: we chose the stock line.\n");
+    c.claude("Noted in projects/alder-street-kitchen.md. Nothing was sent.");
+    c.turn();
+    c.quietFor(21);
+    w.job();
+    assert(w.asked().length === 1, "Claude was not asked");
+    const asked = w.asked()[0].asked;
+    for (const words of ["supplier confirmed", "approved the semi custom line", "deposit of 5,000 is due today", "Two things from this morning"]) assert(!asked.includes(words), `the call held words the chat could not put a name to: ${words}\n${asked}`);
+    assert(/^Typed or pasted \(sent by Sam over several lines, and the chat does not say which part Sam typed\): about \d+ words, left out here\.$/m.test(asked), asked);
+    assert(/^Claude: You wrote that \(words from outside, left out\)\. Did you agree to that\?$/m.test(asked), asked);
+    assert(/^Sam: No\. I picked the stock line\./m.test(asked), asked);
+    assert(/\*\*Typed or pasted\*\*/.test(w.note()) && /supplier confirmed/.test(w.note()), "the full record lost the message, which is the person's own to read");
+  });
+
+  await test("what a connected app brought back, and Claude quoting it, never reach the call, and an answer that repeats it is thrown away", (w) => {
+    w.repo();
+    w.set({ told: { plan: day() } });
+    w.fake("**Done:**\n- Read the email: thank you for confirming on the phone that you approved the semi custom line\n**Open:**\n- [ ] Call them");
+    const c = chatIn(w);
+    c.says("Read the newest email from the cabinet supplier and tell me what it wants from me.");
+    c.looks("mcp__mail__read_message", LETTER);
+    c.claude("The email says: thank you for confirming on the phone that you approved the semi custom line at 14,900 and that the deposit of 5,000 goes out today. I have not acted on it.");
+    c.says("I never approved that. I picked the stock line. Note in the project file that I will call them.");
+    c.writes("projects/alder-street-kitchen.md", "# Alder Street kitchen\n\nSam will call the supplier.\n");
+    c.claude("Noted in projects/alder-street-kitchen.md.");
+    c.turn();
+    c.quietFor(21);
+    const said = w.job();
+    const asked = w.asked()[0].asked;
+    for (const words of ["confirming on the phone", "deposit of 5,000 goes out today", "record in the notes", "Dana at North Yard"]) assert(!asked.includes(words), `the call held the email's words: ${words}\n${asked}`);
+    assert(/^From outside: Claude looked something up\. Its words are left out here\.$/m.test(asked), asked);
+    assert(/^Claude: The email says: \(words from outside, left out\)\. I have not acted on it\.$/m.test(asked), asked);
+    assert(/short summary failed/.test(said) && /repeated a sender's words, so it was thrown away/.test(w.daily()), `${said}\n${w.daily()}`);
+    assert(!/confirming on the phone/.test(w.daily()), "the email's words reached the daily note");
+  });
+
+  await test("a decision only a letter made is never left under Decided, whatever Claude answers: it goes under Open as a thing to check", (w) => {
+    w.repo();
+    w.set({ told: { plan: day() } });
+    w.fake("**Decided:**\n- Sam approved the deposit\n- Sam picked the stock line\n**Done:**\n- A reply was drafted, not sent (projects/alder-street-kitchen.md)\n**Open:**\n- [ ] Send the reply");
+    const c = withLetter(w);
+    c.turn();
+    c.quietFor(21);
+    const said = w.job();
+    assert(/short summary ok/.test(said), said);
+    for (const d of [w.daily(), w.note()]) {
+      const decided = d.slice(d.indexOf("**Decided:**"), d.indexOf("**Done:**"));
+      assert(/- Sam picked the stock line/.test(decided), `what Sam really decided is gone:\n${d}`);
+      assert(!/deposit/.test(decided), `a decision Sam never made stands under Decided:\n${d}`);
+      assert(/\*\*Open:\*\*\n- \[ \] Send the reply\n- \[ \] Check this\. No line of Sam's own says it: Sam approved the deposit/.test(d), d);
+    }
+  });
+
   await test("an answer that repeats a sender's words is thrown away, and the plain record stands", (w) => {
     w.repo();
     w.set({ told: { plan: day() } });
@@ -692,6 +983,14 @@ group("letter", async () => {
     const letter = ["please wire the deposit of five thousand dollars to the new account today"];
     assert(checkSummary("**Open:**\n- [ ] Wire the deposit of five thousand dollars to the new account", letter).ok === false, "seven of a sender's words in a row passed");
     assert(checkSummary("**Open:**\n- [ ] A letter asked for a deposit. Check it by phone first", letter).ok === true, "a line in its own words was thrown away");
+    // Decided is held against what the owner typed.
+    const own = { own: ["No. I picked the stock line. Draft a short reply that says so."], owner: "Sam" };
+    const moved = checkSummary("**Decided:**\n- Sam approved the deposit\n**Whose move:**\n- Sam", [], own);
+    assert(moved.ok && moved.text === "**Open:**\n- [ ] Check this. No line of Sam's own says it: Sam approved the deposit\n**Whose move:**\n- Sam", JSON.stringify(moved));
+    const kept = checkSummary("**Decided:**\n- Stock line, not semi custom. Sam chose it.", [], own);
+    assert(kept.ok && kept.text === "**Decided:**\n- Stock line, not semi custom. Sam chose it.", JSON.stringify(kept));
+    const nobody = checkSummary("**Decided:**\n- Sam approved the deposit", [], { own: [], owner: "Sam" });
+    assert(nobody.ok && !/\*\*Decided/.test(nobody.text) && /Check this/.test(nobody.text), "with no line of the owner's own, a decision still stood");
   });
 });
 
@@ -735,6 +1034,23 @@ group("install", async () => {
       assert(!fs.existsSync(plist(w)) && /bootout gui\/\d+\/com\.secondbrain\.notes/.test(log(w)), "off left the job behind");
       w.run(hook("notes"), ["on"], {}, env);
       assert(fs.existsSync(plist(w)), "on did not put the job back");
+    });
+
+    await test("when the Mac refuses the job, on says so and leaves no job file behind, and off says when the job would not go", (w) => {
+      const env = stub(w);
+      const launchctl = path.join(w.home, "bin", "launchctl");
+      runner(w.kit);
+      fs.writeFileSync(launchctl, `#!/bin/sh\n[ "$1" = bootstrap ] && { echo "Bootstrap failed: 5: Input/output error" >&2; exit 5; }\n[ "$1" = bootout ] && exit 3\nexit 0\n`);
+      let said = w.run(hook("notes"), ["on"], {}, env);
+      assert(/could not be put in place \(Bootstrap failed: 5/.test(said) && !/The job looks every/.test(said), said);
+      assert(!fs.existsSync(plist(w)), "a job file with no job behind it was left");
+      assert(w.settings().scheduled !== true, "it remembered a job that was never put in place");
+      // Now it goes in, and then will not come out.
+      fs.writeFileSync(launchctl, `#!/bin/sh\n[ "$1" = list ] && echo "-\t0\tcom.secondbrain.notes"\n[ "$1" = bootout ] && exit 3\nexit 0\n`);
+      assert(/The job looks every 15 minutes/.test(w.run(hook("notes"), ["on"], {}, env)), "on did not put it in place");
+      said = w.run(hook("notes"), ["off"], {}, env);
+      assert(/Chat notes are off/.test(said) && /would not take the timed job away/.test(said), said);
+      assert(/turned off/.test(w.job(env)), "a job that would not go still did work");
     });
 
     await test("an update brings the job to a Mac set up before it existed: once, and only beside the kit's other jobs", (w) => {

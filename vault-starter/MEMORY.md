@@ -1,18 +1,5 @@
 # MEMORY: open decisions
 
-- name:
-- work:
-- timezone:
-
-## Working on now
-
-<!-- One line per thing you are working on right now. Claude keeps this list
-current as work starts, finishes or gets stuck. -->
-
--
-
-## About this file
-
 Things waiting on you. Not tasks, not notes, not a log. Decisions that are
 parked because only you can make them.
 

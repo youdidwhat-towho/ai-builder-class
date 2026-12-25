@@ -76,7 +76,15 @@ export function scheduleDaily({ label, scriptPath, args = [], hour, minute }) {
  */
 export function scheduleEvery({ label, scriptPath, args = [], minutes }) {
   try {
-    if (!IS_WIN) return scheduleLaunchd({ label, scriptPath, args, every: minutes * 60 });
+    if (!IS_WIN) {
+      try {
+        return scheduleLaunchd({ label, scriptPath, args, every: minutes * 60 });
+      } catch (err) {
+        // The Mac refused it. A job file with no job behind it is not left lying there.
+        fs.rmSync(path.join(os.homedir(), "Library", "LaunchAgents", `${label}.plist`), { force: true });
+        throw err;
+      }
+    }
     // wscript is a windowed program, so nothing appears. node by itself opens a console.
     const quiet = path.join(kitHome(), "quiet.vbs");
     fs.mkdirSync(kitHome(), { recursive: true });

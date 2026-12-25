@@ -50,7 +50,7 @@ There is one thing to do, and the rest happens by itself.
 | **You open a new chat** | It is told where your last chats stopped | Nothing |
 
 **The short summary in that block uses a small amount of your Claude plan.**
-One small call per note, at most 30 a day. Say `turn off the short summary`
+One small call per note. Say `turn off the short summary`
 and the notes carry on as the plain record. Measured on 12/24/2026 with Claude Code 2.1.358 and the Claude Haiku 5.5 model: two real notes took 1,556 and 1,485 tokens going in, and 166 and 1,330 coming out. A longer chat takes more, and the kit never sends more than about 18,000 characters of one chat.
 
 **Three things you may still say, and never have to:** `checkpoint` saves a
