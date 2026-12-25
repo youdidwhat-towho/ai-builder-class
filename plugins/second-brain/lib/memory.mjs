@@ -28,7 +28,7 @@ import { today, now, read, ledger, takeTurn } from "./vault.mjs";
 import { kitHome } from "./platform.mjs";
 import { saveFiles, hideKeys } from "./git.mjs";
 import { personCouldBeHere, personOpenedIt, readChat, leftover, touchedSince, fullness, squash, cut } from "./chat.mjs";
-import { QUIET_MIN, LONG_HOURS, getNotes, setNotes, jobOn, summaryOn, stampHealth, putBlock, rewrite } from "./notes.mjs";
+import { QUIET_MIN, LONG_HOURS, getNotes, setNotes, jobOn, summaryOn, ifSummaryOn, stampHealth, putBlock, rewrite } from "./notes.mjs";
 import { findClaude, summaryInput, promptFor, askClaude, checkSummary, outsideIn, withoutQuotes } from "./summary.mjs";
 
 const DAY = 86_400_000;
@@ -547,9 +547,9 @@ export async function sweep(vault, me = "", { limit = 3, timer = false, ask = as
         return true;
       }, true);
       if (!go) continue;
-      // And once more, as the last thing before the call itself.
-      const last = getNotes();
-      if (!summaryOn(last)) {
+      // And once more, in the same turn that counts the call and starts it.
+      const asking = ifSummaryOn(() => ask(command, promptFor(d.owner, d.text), { model: n.model || "haiku" }), !!command);
+      if (!asking) {
         held(d.id, 3000, () => {
           const before = getState(d.id);
           const s = { ...before };
@@ -559,9 +559,7 @@ export async function sweep(vault, me = "", { limit = 3, timer = false, ask = as
         summary = { state: "off" };
         break;
       }
-      const used = last.calls?.day === today() ? last.calls.n : 0;
-      if (command) setNotes({ calls: { day: today(), n: used + 1 } });
-      const a = await ask(command, promptFor(d.owner, d.text), { model: n.model || "haiku" });
+      const a = await asking;
       const r = a.ok ? checkSummary(a.text, d.outside, { own: d.own, owner: d.owner }) : a;
       try {
         held(d.id, 3000, () => {

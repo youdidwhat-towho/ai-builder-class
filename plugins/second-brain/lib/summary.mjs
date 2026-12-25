@@ -65,22 +65,40 @@ const QUOTE = 4; // and this many in a row are taken out of a line of Claude's b
  * before the last write-up still counts.
  */
 export function outsideIn(events) {
+  // Letters and messages first and in full: they are what this is for. Then
+  // what steps brought back, newest first, as far as the room goes. When it
+  // does not go all the way, `partial` says so, and Claude's lines are left
+  // out of the call altogether.
   const texts = [];
-  let room = 1_500_000;
-  for (const e of events) {
-    const t = e.who === "PASTED" || e.who === "CHANNEL" || e.who === "SENT" ? e.text : e.who === "DID" ? e.brought : "";
-    if (!t || room <= 0) continue;
-    texts.push(t.slice(0, room));
-    room -= t.length;
+  const letters = [];
+  for (const e of events) if ((e.who === "PASTED" || e.who === "CHANNEL" || e.who === "SENT") && e.text) letters.push(e.text);
+  texts.push(...letters);
+  let room = 2_000_000;
+  let partial = false;
+  for (const e of [...events].reverse()) {
+    if (e.who !== "DID" || !e.brought) continue;
+    if (room <= 0) {
+      partial = true;
+      break;
+    }
+    if (e.brought.length > room || e.brought.length >= 200_000) partial = partial || e.brought.length > room;
+    texts.push(e.brought.slice(0, room));
+    room -= e.brought.length;
   }
   const runs = new Set();
-  const joined = [];
+  const short = new Set(); // two and three words in a row, from the letters only: for what Claude puts in quotation marks
   for (const t of texts) {
     const w = words(t);
-    joined.push(` ${w.join(" ")} `);
     for (let i = 0; i + QUOTE <= w.length; i++) runs.add(w.slice(i, i + QUOTE).join(" "));
   }
-  return { texts, runs, joined };
+  for (const t of letters) {
+    const w = words(t.slice(0, 300_000));
+    for (let i = 0; i + 2 <= w.length; i++) {
+      short.add(`${w[i]} ${w[i + 1]}`);
+      if (i + 3 <= w.length) short.add(`${w[i]} ${w[i + 1]} ${w[i + 2]}`);
+    }
+  }
+  return { texts, runs, short, partial };
 }
 
 const LEFT_OUT = "(words from outside, left out)";
@@ -88,14 +106,16 @@ const LEFT_OUT = "(words from outside, left out)";
 /**
  * Claude's own line, with what it repeats from somebody else taken out: every
  * stretch of four or more words in a row that is also in the outside text, and
- * anything in quotation marks that is. Claude quoting a letter back is still
- * the letter. Three words in a row can still pass: that is the limit of it.
+ * two or three words in quotation marks that are in a letter. Claude quoting a
+ * letter back is still the letter. Three words in a row with no quotation
+ * marks can still pass: that is the limit of it.
  */
 export function withoutQuotes(text, seen) {
-  if (!seen || !seen.runs.size) return text;
-  text = text.replace(/["\u201c]([^"\u201c\u201d\n]{3,600})["\u201d]/g, (whole, inner) => {
+  if (!seen || (!seen.runs.size && !seen.short.size)) return text;
+  text = text.slice(0, 8000); // nothing longer than this is ever shown, and the work stays small
+  text = text.replace(/["\u201c]([^"\u201c\u201d\n]{3,80})["\u201d]/g, (whole, inner) => {
     const w = words(inner);
-    return w.length >= 2 && seen.joined.some((o) => o.includes(` ${w.join(" ")} `)) ? LEFT_OUT : whole;
+    return (w.length === 2 || w.length === 3) && seen.short.has(w.join(" ")) ? LEFT_OUT : whole;
   });
   const at = [...text.matchAll(/[\p{L}\p{N}]+/gu)].map((m) => ({ w: m[0].toLowerCase(), i: m.index, j: m.index + m[0].length }));
   const out = new Array(at.length).fill(false);
@@ -140,7 +160,9 @@ export function summaryInput(events, owner, files = [], whole = events) {
   for (const e of events) {
     if (e.who === "OWNER") lines.push(`${owner}: ${quote(e.text, 1200)}`);
     else if (e.who === "SENT") lines.push(`Typed or pasted (sent by ${owner} over several lines, and the chat does not say which part ${owner} typed): ${count(e)}`);
-    else if (e.who === "CLAUDE" && !e.notReal) lines.push(`Claude: ${quote(withoutQuotes(e.text, seen), 900)}`);
+    else if (e.who === "CLAUDE" && !e.notReal)
+      // More was read from outside than could be looked through: then nothing of Claude's can be shown to be its own.
+      lines.push(seen.partial ? `Claude: about ${words(e.text).length} words, left out here, because this chat read more from outside than could be checked.` : `Claude: ${quote(withoutQuotes(e.text, seen), 900)}`);
     else if (e.who === "PASTED" || e.who === "CHANNEL") lines.push(`From outside (${e.who === "PASTED" ? "pasted into the chat" : "sent into the chat by somebody else"}, not ${owner}'s words): ${count(e)}`);
     else if (e.who === "DID" && e.finished && e.wrote?.length) lines.push(`Claude wrote a file: ${e.wrote.map((f) => path.basename(f)).join(", ")}`);
     else if (e.who === "DID" && e.finished && OUTSIDE_TOOL.test(e.tool)) lines.push("From outside: Claude looked something up. Its words are left out here.");
@@ -305,8 +327,9 @@ export function checkSummary(answer, outside = [], { own = null, owner = "" } = 
     const check = [];
     for (const b of parts.get("Decided")) {
       const keys = carrying(b, skip);
-      const shared = Math.max(0, ...typed.map((line) => keys.filter((k) => line.has(k)).length));
-      (keys.length && shared >= Math.min(2, keys.length) ? stay : check).push(b);
+      // Two words, always. A line too thin to have two ("Sam approved") says too little to stand as a decision.
+      const carried = keys.length >= 2 && typed.some((line) => keys.filter((k) => line.has(k)).length >= 2);
+      (carried ? stay : check).push(b);
     }
     if (check.length) {
       const who = owner && owner !== "You" ? `${owner}'s` : "your";

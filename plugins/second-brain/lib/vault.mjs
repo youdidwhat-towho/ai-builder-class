@@ -104,8 +104,10 @@ export function takeTurn(dir, { wait = 0, stale = 5000 } = {}) {
       fs.mkdirSync(dir);
       try {
         fs.writeFileSync(path.join(dir, me), "");
-      } catch {
-        // the turn is ours all the same
+      } catch (err) {
+        // A turn that cannot be marked as ours could never be given back. Let it go and try again.
+        fs.rmSync(dir, { recursive: true, force: true });
+        throw err;
       }
       return () => {
         try {

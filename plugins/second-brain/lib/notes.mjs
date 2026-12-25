@@ -55,17 +55,47 @@ export function getNotes() {
  * this file, and without turns it could put back a copy from before the
  * person said "off".
  */
-export function setNotes(change) {
+export function setNotes(change, { said = false } = {}) {
+  return turn(() => {
+    const cur = getNotes();
+    // A file that cannot be read is replaced only when the person says what
+    // they want (`said`). Anything the kit notes down by itself waits, so it
+    // can never switch the summary back on by writing a fresh file.
+    return cur.broken && !said ? cur : write(cur, change);
+  });
+}
+
+function turn(fn) {
   fs.mkdirSync(kitHome(), { recursive: true });
   const back = takeTurn(path.join(kitHome(), "settings.lock"), { wait: 4000, stale: 3000 });
   try {
-    const next = { ...getNotes(), ...change };
-    delete next.broken;
-    swap(switches(), JSON.stringify(next, null, 2) + "\n");
-    return next;
+    return fn(!!back);
   } finally {
     if (back) back();
   }
+}
+
+function write(cur, change) {
+  const next = { ...cur, ...change };
+  delete next.broken;
+  swap(switches(), JSON.stringify(next, null, 2) + "\n");
+  return next;
+}
+
+/**
+ * Start one short summary, if they are still on. The switch is read, the call
+ * is counted and the call is started all in one turn, the same turn "summary
+ * off" has to take. So "off" either comes first and no call goes out, or it
+ * comes after a call that had already left. Returns what `start` returns, or
+ * null when nothing was started.
+ */
+export function ifSummaryOn(start, count = true) {
+  return turn((mine) => {
+    const cur = getNotes();
+    if (!mine || !summaryOn(cur)) return null;
+    if (count) write(cur, { calls: { day: today(), n: (cur.calls?.day === today() ? cur.calls.n : 0) + 1 } });
+    return start();
+  });
 }
 
 export const jobOn = (s = getNotes()) => s.job !== "off";
@@ -220,6 +250,7 @@ export function rewrite(file, make, gap) {
   const tmp = `${file}.${process.pid}.tmp`;
   const drop = () => fs.rmSync(tmp, { force: true });
   let theirs = null; // text that is newer than what the file holds, after a step that lost it
+  let ours = null; // and what this put in its place
   for (let n = 0; n < 4; n++) {
     let fd = fs.openSync(file, "r");
     try {
@@ -228,10 +259,11 @@ export function rewrite(file, make, gap) {
       if (next === null) {
         // Their text cannot take the change, and the file holds ours without
         // theirs. Put theirs back exactly as it was. The caller starts again.
-        if (theirs !== null && theirs !== held) {
+        // Whatever was added to ours since then goes along.
+        if (theirs !== null && ours !== null && held.startsWith(ours)) {
           fs.closeSync(fd);
           fd = null;
-          fs.writeFileSync(tmp, theirs, "utf8");
+          fs.writeFileSync(tmp, theirs + held.slice(ours.length), "utf8");
           if (fs.readFileSync(file, "utf8") === held) fs.renameSync(tmp, file);
         }
         return false;
@@ -265,6 +297,7 @@ export function rewrite(file, make, gap) {
         return true;
       }
       theirs = was;
+      ours = next;
     } finally {
       if (fd !== null) fs.closeSync(fd);
       drop();

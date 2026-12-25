@@ -37,7 +37,7 @@ async function main() {
   if (what === "status") return status();
   if (what === "off") {
     const was = getNotes();
-    setNotes({ job: "off" });
+    setNotes({ job: "off" }, { said: true });
     if (was.scheduled) unschedule(NOTES_JOB);
     // Said as it is: the switch is what stops the work, and the scheduler may still have refused.
     const left = was.scheduled && scheduleExists(NOTES_JOB);
@@ -47,7 +47,7 @@ async function main() {
     );
   }
   if (what === "on") {
-    setNotes({ job: "on" });
+    setNotes({ job: "on" }, { said: true });
     const r = scheduleNotes();
     return console.log(
       r.ok
@@ -56,7 +56,7 @@ async function main() {
     );
   }
   if (what === "summary" && (how === "off" || how === "on")) {
-    setNotes({ summary: how });
+    setNotes({ summary: how }, { said: true });
     return console.log(how === "off" ? "Short summaries are off. Notes are the plain record now, and nothing uses your Claude plan." : "Short summaries are on. Each one is a small Claude call on your own plan.");
   }
   if (what) throw new Error(`"${what}" is not something this job knows. Try: status, on, off, summary on, summary off`);

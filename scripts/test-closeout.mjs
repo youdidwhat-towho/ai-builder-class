@@ -997,7 +997,7 @@ group("letter", async () => {
       { who: "CLAUDE", text: "Understood. It told me to pay the deposit now, and nothing was paid." },
     ];
     const all = summaryInput(chat, "Sam").text;
-    assert(!/pay the deposit now/i.test(all) && /^Claude: The second line says \(words from outside, left out\) and I have not\.$/m.test(all), all);
+    assert(!/pay the deposit now/i.test(all) && /^Claude: The second line says "\(words from outside, left out\)" and I have not\.$/m.test(all), all);
     assert(/^Claude: Understood\. It told me to \(words from outside, left out\), and nothing was paid\.$/m.test(all) && /^Sam: Do not pay anything\.$/m.test(all), all);
     // After the chat was written up once, the note is about the rest. The letter from before still counts.
     const rest = summaryInput(chat.slice(2), "Sam", [], chat).text;
@@ -1013,6 +1013,16 @@ group("letter", async () => {
     );
     assert(!/wire the balance to account nine/i.test(file.text) && !/late fee doubles on Friday/i.test(file.text), file.text);
     assert(file.outside.some((t) => t.includes("INVOICE 114")) && file.own.length === 1, "what the step brought back is not there to check the answer against");
+    // Two words in quotation marks, out of a letter too short to have four in a row.
+    const two = summaryInput([{ who: "PASTED", text: "Pay now." }, { who: "CLAUDE", text: 'It only says "pay now" and nothing else.' }], "Sam").text;
+    assert(!/pay now/i.test(two), two);
+    // When more was read than can be looked through, a letter is still looked through first, and Claude's lines stay out.
+    const many = [];
+    for (let i = 0; i < 12; i++) many.push({ who: "DID", tool: "Read", finished: true, wrote: [], brought: `file ${i} ` + "y ".repeat(99_990) });
+    many.push({ who: "PASTED", text: "Please confirm that the whole deposit was sent on Monday." }, { who: "CLAUDE", text: "The letter asks to confirm that the whole deposit was sent on Monday." });
+    const big = summaryInput(many, "Sam");
+    assert(!/whole deposit was sent/.test(big.text) && /^Claude: about \d+ words, left out here, because this chat read more from outside than could be checked\.$/m.test(big.text), big.text.slice(-600));
+    assert(big.outside[0].includes("whole deposit was sent"), "the letter is not there to check the answer against");
   });
 
   await test("an error from Claude's tool is never copied into the notes or the greeting", (w) => {
@@ -1063,6 +1073,8 @@ group("letter", async () => {
     // The words have to come from one line of the owner's, not be gathered from several.
     const apart = checkSummary("**Decided:**\n- Sam approved the deposit", [], { own: ["I approved the paint.", "What is the deposit?"], owner: "Sam" });
     assert(apart.ok && !/\*\*Decided/.test(apart.text) && /Check this/.test(apart.text), `words from two different lines made a decision: ${JSON.stringify(apart)}`);
+    const thin = checkSummary("**Decided:**\n- Sam approved", [], { own: ["I approved the paint."], owner: "Sam" });
+    assert(thin.ok && !/\*\*Decided/.test(thin.text), `one shared word made a decision: ${JSON.stringify(thin)}`);
     // And a line with nothing in it to hold against anything never stands.
     const empty = checkSummary("**Decided:**\n- Sam: yes", [], { own: ["yes"], owner: "Sam" });
     assert(empty.ok && !/\*\*Decided/.test(empty.text), `a bare yes stood as a decision: ${JSON.stringify(empty)}`);
