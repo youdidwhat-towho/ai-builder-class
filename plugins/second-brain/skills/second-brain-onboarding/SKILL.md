@@ -75,9 +75,11 @@ Edit it in place. Do not rewrite the file from scratch, and leave the "How to wr
 to me" and "Coaching" sections alone unless they asked for a change to them. Those
 govern how you talk to them, and rebuilding the file is how they quietly vanish.
 
-**`MEMORY.md`**. Put these right under the title, above every other heading, in
-exactly this shape. The opening screen reads these lines at the start of every
-session, so a different wording means it opens without knowing them:
+**`MEMORY.md`**. Fill in these lines, which sit right under the title, above
+every other heading. Keep exactly this shape. The opening screen reads these
+lines at the start of every session, so a different wording means it opens
+without knowing them. If the file does not have them yet, put them right under
+the title:
 
 ```markdown
 - name: <what they want to be called>
@@ -88,8 +90,9 @@ session, so a different wording means it opens without knowing them:
 - <one line per thing they are working on right now>
 ```
 
-If those lines are already there, update them instead of adding a second set.
-Anything they are waiting on goes under "Waiting on someone else".
+Update the lines that are there instead of adding a second set, and keep the
+list under "Working on now" to list items only, one per line. Anything they are
+waiting on goes under "Waiting on someone else".
 
 **`operations/`**. If they described a process they run repeatedly, write it as a
 checklist in its own file, named for the job.

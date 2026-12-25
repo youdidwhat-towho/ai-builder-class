@@ -24,7 +24,8 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { kitHome, IS_WIN, IS_MAC } from "./platform.mjs";
+import { kitHome, IS_WIN, IS_MAC, scheduleEvery, scheduleExists } from "./platform.mjs";
+import { EVERY_MIN, getNotes, setNotes, jobOn } from "./notes.mjs";
 import { SETTINGS } from "./settings.mjs";
 import { byVersion } from "./run.mjs";
 
@@ -43,6 +44,34 @@ const INSTALLED = path.join(kitHome(), "installed.json");
 const LOCK = path.join(kitHome(), "repair.lock");
 export const JOBS = ["heartbeat", "reflect", "backup"];
 const label = (job) => `com.secondbrain.${job}`;
+export const NOTES_JOB = "com.secondbrain.notes";
+
+/**
+ * Put the chat notes job in place: every 15 minutes, through the runner. Only
+ * where setup has been run, so a copy of the kit that is not installed never
+ * registers anything.
+ */
+export function scheduleNotes() {
+  if (!fs.existsSync(RUNNER)) return { ok: false, detail: "setup has not been run on this computer" };
+  const r = scheduleEvery({ label: NOTES_JOB, scriptPath: RUNNER, args: ["notes"], minutes: EVERY_MIN });
+  if (r.ok) setNotes({ scheduled: true });
+  return r;
+}
+
+/**
+ * An update brings the chat notes job to a computer that was set up before it
+ * existed. Once: a job somebody took away afterwards stays away. And only
+ * beside the kit's other jobs, so a computer that has none gets none.
+ */
+function addNotesJob() {
+  const n = getNotes();
+  if (n.scheduled || !jobOn(n)) return false;
+  const has = IS_MAC ? fs.existsSync(plist("heartbeat")) : IS_WIN ? scheduleExists(label("heartbeat")) : false;
+  if (!has) return false;
+  const r = scheduleNotes();
+  if (!r.ok) throw new Error(r.detail);
+  return true;
+}
 
 /** A path setup wrote: this kit, in a numbered folder of Claude Code's plugin store. */
 const KIT_PATH = /[^"<>\n]*[\\/]cache[\\/]+[^\\/"<>\n]+[\\/]+second-brain[\\/]+(\d+\.\d+\.\d+)[\\/]+hooks[\\/]+(heartbeat|reflect|backup|statusline)\.mjs/;
@@ -318,6 +347,7 @@ export function repair() {
     for (const job of JOBS) step(job, () => moveJob(job));
     for (const file of settingsFiles()) step("status bar", () => moveStatusBar(file));
     step("search", bringSearch);
+    step("chat notes job", addNotesJob);
     installRunner({ repaired: !problems.length, at: new Date().toISOString(), moved, problems });
     return { moved, problems };
   } finally {

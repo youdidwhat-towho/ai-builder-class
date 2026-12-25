@@ -1,5 +1,18 @@
 # MEMORY: open decisions
 
+- name:
+- work:
+- timezone:
+
+## Working on now
+
+<!-- One line per thing you are working on right now. Claude keeps this list
+current as work starts, finishes or gets stuck. -->
+
+-
+
+## About this file
+
 Things waiting on you. Not tasks, not notes, not a log. Decisions that are
 parked because only you can make them.
 
@@ -67,5 +80,5 @@ rots into a junk drawer that nobody reads.
    period ends 9/2" is.
 3. **Delete what stopped being true.** An outdated entry here is worse than
    an empty file, because it gets read first and believed.
-4. **Written at session close.** `tldr` and `end-of-day` put things here.
-   You do not have to maintain it by hand.
+4. **Kept current as you work.** Claude changes this file when something
+   starts, finishes or gets stuck. You do not have to maintain it by hand.

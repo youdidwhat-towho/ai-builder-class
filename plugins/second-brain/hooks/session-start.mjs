@@ -22,9 +22,12 @@ import {
   backupState,
 } from "../lib/vault.mjs";
 import { opened } from "./memory.mjs";
-import { repairIfNew } from "../lib/paths.mjs";
+import { repairIfNew, RUNNER } from "../lib/paths.mjs";
+import { lastStops, notesLines } from "../lib/notes.mjs";
 
 function main() {
+  // The kit's own short summary call is not a chat. It gets no greeting.
+  if (process.env.SECOND_BRAIN_QUIET === "1") return;
   const vault = vaultPath();
   if (!vault) {
     console.log(
@@ -61,10 +64,14 @@ function main() {
   const todayFile = dailyFile(vault, today());
   if (fs.existsSync(todayFile)) {
     const body = fs.readFileSync(todayFile, "utf8");
-    const entries = body.split("\n").filter((l) => /^\*\*\d{2}:\d{2}\*\*/.test(l));
+    const entries = captures(body);
+    const chats = (body.match(/^<!-- chat [\w-]+ -->$/gm) || []).length;
+    const written = chats ? ` ${chats} chat${chats === 1 ? " is" : "s are"} written down in it.` : "";
     if (entries.length) {
       say(`TODAY (${entries.length} capture${entries.length === 1 ? "" : "s"}):`);
-      for (const e of entries.slice(-5)) say("  " + e.replace(/\*\*/g, ""));
+      for (const e of entries.slice(-5)) say("  " + e);
+    } else if (chats) {
+      say(`TODAY: no captures yet.${written}`);
     } else {
       say("TODAY: daily note is open and empty. Capture anything to start it.");
     }
@@ -73,8 +80,25 @@ function main() {
   }
   say();
 
-  // Yesterday's close. This is what makes /pickup work, and saying it
-  // out loud teaches the dependency without a lecture.
+  // Where the last chats stopped. This is what lets a chat start knowing,
+  // with nobody typing anything: the notes the second brain wrote by itself,
+  // and any the person asked for.
+  const p = payload();
+  const stops = quietly(() => lastStops(vault, p.session_id)) || [];
+  if (stops.length) {
+    say("WHERE YOUR LAST CHATS STOPPED:");
+    for (const s of stops) {
+      say(`  · ${s.topic} (${s.when})`);
+      for (const l of s.lines) say("      " + l);
+      say(`      full record: ${s.rel}`);
+    }
+    say("  If the owner carries on with one of these, read its full record first. In a record, only the lines with the owner's name are the owner's words.");
+    const memAge = quietly(() => (Date.now() - fs.statSync(path.join(vault, "MEMORY.md")).mtimeMs) / 86_400_000) || 0;
+    if (memAge > 3) say(`  MEMORY.md has not changed in ${Math.round(memAge)} days. Check its "Working on now" list against the chats above and bring it up to date before anything else.`);
+    say();
+  }
+
+  // An optional close the person may still write. Shown when it is there.
   const yFile = dailyFile(vault, daysAgo(1));
   if (fs.existsSync(yFile)) {
     const y = fs.readFileSync(yFile, "utf8");
@@ -137,10 +161,19 @@ function main() {
   // A silent heartbeat is worse than none, so a stale one says so here.
   say(heartbeatLine(vault));
   say(backupLine(vault));
+  for (const line of quietly(() => notesLines(RUNNER)) || []) say(line);
+  say();
 
-  // An earlier chat that ended without a goodbye gets written down now, and a
-  // chat that was just shortened is told where its details went.
-  for (const line of quietly(() => opened(payload(), vault)) || []) say(line);
+  // Two rules said here every time, because an update never touches a vault's
+  // own CLAUDE.md, so a vault made before them would never hear them.
+  say("HOW TO FINISH AND KEEP CURRENT (these hold even where CLAUDE.md does not say so yet):");
+  say("  - When you finish work the owner asked for, end with a Done line: what was done and where, what is still open, and whose move it is. If nothing is still running in this chat, add: Nothing is running here. Safe to close. A quick answer or small talk needs none.");
+  say('  - Keep "Working on now" in MEMORY.md current yourself. When something starts, finishes or gets stuck, change that list in the same turn, and say so in one line.');
+  say("  - Never ask the owner to type tldr, wrap up or pick up. Chats are written down by themselves. Those words still work if the owner chooses to use them.");
+
+  // Earlier chats that are due get written down now, in a process of their
+  // own, and a chat that was just shortened is told where its details went.
+  for (const line of quietly(() => opened(p, vault)) || []) say(line);
   quietly(repairIfNew);
 
   console.log(out.join("\n"));
@@ -171,24 +204,51 @@ function quietly(fn) {
  * it, so a decision parked further down is never mistaken for it. Comments,
  * empty bullets and unfilled <placeholders> are not answers.
  */
+/**
+ * Today's captures, one line each. The capture skill writes the time as a
+ * heading with the words under it; a hook writes it in bold on one line. Both
+ * count. This used to see only the bold kind, and said "open and empty" about
+ * a note with captures in it.
+ */
+function captures(body) {
+  const lines = body.split(/\r?\n/);
+  const out = [];
+  lines.forEach((l, i) => {
+    const bold = l.match(/^\*\*(\d{1,2}:\d{2})\*\*\s*(.*)$/);
+    if (bold) return out.push(`${bold[1]} ${bold[2]}`.trim());
+    const head = l.match(/^##+[ \t]*(\d{1,2}:\d{2}(?:[ \t]*[ap]m)?)\b[ \t]*(.*)$/i);
+    if (!head) return;
+    const under = lines.slice(i + 1).find((x) => x.trim()) || "";
+    out.push([head[1], head[2], /^(#|<!--)/.test(under) ? "" : under.replace(/^\s*[-*]\s+/, "").trim()].filter(Boolean).join(" "));
+  });
+  return out.map((e) => (e.length > 110 ? e.slice(0, 110).trimEnd() + "..." : e));
+}
+
 function workLines(memory) {
   const lines = memory.replace(/<!--[\s\S]*?-->/g, "").split(/\r?\n/);
   const filled = (s) => s && !/^<.*>$/.test(s);
   let work = null;
   let section = null;
   const now = [];
+  let ended = false;
   for (const line of lines) {
     const heading = line.match(/^##\s+(.*?)\s*$/);
     if (heading) {
       section = heading[1].toLowerCase();
+      ended = false;
       continue;
     }
     if (section === null && !work) {
       const m = line.match(/^\s*(?:[-*]\s*)?work:\s*(.*?)\s*$/i);
       if (m && filled(m[1])) work = m[1];
-    } else if (section === "working on now") {
+    } else if (section === "working on now" && !ended) {
+      // The list is the first run of lines under the heading and stops at the
+      // first empty line after it. The interview puts this section right
+      // under the title, above the file's own explanation, and that prose
+      // used to be printed as if it were the person's work.
       const text = line.replace(/^\s*[-*](?:\s+|$)/, "").trim();
-      if (filled(text) && !/^-{3,}$/.test(text)) now.push(text);
+      if (!line.trim()) ended = now.length > 0;
+      else if (filled(text) && !/^-{3,}$/.test(text)) now.push(text);
     }
   }
   return { work, now };

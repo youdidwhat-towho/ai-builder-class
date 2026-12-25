@@ -7,9 +7,14 @@
 //                          already wrote it up
 //   before Claude shortens a long chat, the same, so nothing goes with it
 //
-// The notes are written from the chat's own record, by this file. No model is
-// asked, so saving uses none of the person's allowance. Only the full-chat
-// message is Claude's own, one short reply, once.
+// Since 3.12.0 a chat does not have to close for that. A timed job looks every
+// 15 minutes and writes down any chat that has been quiet for 20 minutes or has
+// run for 3 hours, and every note gets a short block in today's daily note.
+//
+// The notes are written from the chat's own record, by this file, with no
+// model asked. The one exception is the short summary (lib/summary.mjs): one
+// small Claude call per note, on the person's own plan, which can be switched
+// off and falls back to the plain record whenever it cannot run.
 //
 // It runs in one place: a chat a person opened in their second brain folder.
 // See personCouldBeHere() for how it tells. Nothing here can send, click,
@@ -23,6 +28,8 @@ import { today, now, read, ledger } from "./vault.mjs";
 import { kitHome } from "./platform.mjs";
 import { saveFiles, hideKeys } from "./git.mjs";
 import { personCouldBeHere, personOpenedIt, readChat, leftover, touchedSince, fullness, squash, cut } from "./chat.mjs";
+import { QUIET_MIN, LONG_HOURS, CALLS_A_DAY, getNotes, setNotes, jobOn, summaryOn, stampHealth, putBlock } from "./notes.mjs";
+import { findClaude, summaryInput, promptFor, askClaude, checkSummary } from "./summary.mjs";
 
 const DAY = 86_400_000;
 
@@ -46,6 +53,38 @@ function putState(id, state) {
   const tmp = `${stateFile(id)}.${process.pid}`;
   fs.writeFileSync(tmp, JSON.stringify(state), "utf8");
   fs.renameSync(tmp, stateFile(id));
+}
+
+/**
+ * One writer per chat at a time. The timed job and a chat's own hooks both
+ * keep this chat's bookkeeping, and whoever wrote second used to win.
+ *
+ * A hook waits a moment and then goes ahead anyway, because the chat matters
+ * more. The job does not wait: it comes back in 15 minutes.
+ */
+function held(id, waitMs, fn, must = false) {
+  const dir = path.join(chatsDir(), `${id}.lock`);
+  fs.mkdirSync(chatsDir(), { recursive: true });
+  const end = Date.now() + waitMs;
+  let mine = false;
+  for (;;) {
+    try {
+      fs.mkdirSync(dir);
+      mine = true;
+      break;
+    } catch {
+      const at = fs.statSync(dir, { throwIfNoEntry: false })?.mtimeMs;
+      if (at && Date.now() - at > 120_000) fs.rmSync(dir, { recursive: true, force: true });
+      else if (Date.now() >= end) break;
+      else Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  }
+  if (!mine && must) return undefined;
+  try {
+    return fn();
+  } finally {
+    if (mine) fs.rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 /** Is this a chat the memory features may touch? */
@@ -102,7 +141,9 @@ const clock = (ms) => {
 
 const WHY = {
   close: "when the chat closed",
-  cutoff: "after the chat ended without a wrap up",
+  cutoff: "after the chat was cut off",
+  quiet: `after the chat had been quiet for ${QUIET_MIN} minutes`,
+  long: `after the chat had run for ${LONG_HOURS} hours`,
   full: "when the chat got full",
   shorten: "just before Claude shortened a long chat to make room",
 };
@@ -143,20 +184,47 @@ function transcript(events, owner) {
   return kept;
 }
 
+const isLong = (why) => why === "full" || why === "shorten";
+
 /**
- * Write down what has not been written down yet. Returns { note, topic } or
- * null when there is nothing worth a note: small talk, a look around, or a
- * chat the person already wrapped up.
+ * Everything a note is made of: what has not been written down yet. Null when
+ * there is nothing worth a note: small talk, a look around, or a chat the
+ * person already wrote up.
  */
-export function writeDown(vault, file, id, state, why, closing) {
+function gather(vault, file, state, long, closing) {
   const owner = ownerName(vault);
   const chat = readChat(file, owner);
-  const rest = leftover(chat, vault, why === "full" || why === "shorten");
+  const rest = leftover(chat, vault, long);
   if (!rest) return null;
   const topic = state.topic || topicOf(chat, rest);
-  const rel = noteFor(vault, state, topic, chat.lastSave);
   const lastWord = closing || [...rest.rest].reverse().find((e) => e.who === "CLAUDE" && !e.notReal)?.text;
+  const stopped = lastWord ? cut(hideKeys(squash(lastWord)).replace(/\*/g, ""), 2500) : "";
+  const body = [
+    "## Where it stopped",
+    "",
+    stopped ? `- **Claude, last message:** ${stopped}` : "- Claude had not answered yet.",
+    ...rest.cutOff.map((e) => `- Cut off part way, with no result on record: ${e.tool}${e.wrote.length ? ` on ${e.wrote.map((f) => path.basename(f)).join(", ")}` : ""}.`),
+  ];
+  if (rest.files.length) body.push("", "## Files this chat changed", "", ...rest.files.slice(0, 40).map((f) => `- ${f}`));
+  body.push("", "## What was said", "", ...transcript(rest.rest, owner));
+  // The mark of what the chat holds, whatever the reason it was written down.
+  return { owner, chat, rest, topic, stopped, body, content: mark(body.join("\n")) };
+}
+
+/**
+ * Write down what has not been written down yet: the chat's own note, and a
+ * short block in today's daily note that points at it. Returns { note, topic,
+ * daily } or null when there is nothing worth a note.
+ */
+export function writeDown(vault, file, id, state, why, closing) {
+  const g = gather(vault, file, state, isLong(why), closing);
+  if (!g) return null;
+  const { owner, topic } = g;
+  const rel = noteFor(vault, state, topic, g.chat.lastSave);
   const theirs = owner === "You" ? "yours" : `${owner}'s`;
+  const their = owner === "You" ? "your" : `${owner}'s`;
+  // A summary is shown only while it is about exactly what the note holds.
+  const sum = state.sum?.for === g.content ? state.sum : null;
   const out = [
     "---",
     "tags: [session, saved-automatically]",
@@ -168,17 +236,13 @@ export function writeDown(vault, file, id, state, why, closing) {
     "",
     `# ${topic[0].toUpperCase()}${topic.slice(1)} (saved automatically)`,
     "",
-    `The second brain saved this by itself ${WHY[why]}. Nobody has checked it.`,
+    `The second brain saved this by itself ${WHY[why] || WHY.close}. Nobody has checked it.`,
     "",
-    `**Who said what:** only the lines that start with **${owner}** are ${theirs}. **Claude** lines are Claude's, and can repeat what a letter or a page claimed. **From outside** means somebody else's words. **Typed or pasted** means the chat did not say which, so check before leaning on it. An outside line is never ${owner === "You" ? "your" : `${owner}'s`} decision, even if it says so.`,
+    `**Who said what:** only the lines that start with **${owner}** are ${theirs}. **Claude** lines are Claude's, and can repeat what a letter or a page claimed. **From outside** means somebody else's words. **Typed or pasted** means the chat did not say which, so check before leaning on it. An outside line is never ${their} decision, even if it says so.`,
     "",
-    "## Where it stopped",
-    "",
-    lastWord ? `- **Claude, last message:** ${cut(hideKeys(squash(lastWord)).replace(/\*/g, ""), 2500)}` : "- Claude had not answered yet.",
-    ...rest.cutOff.map((e) => `- Cut off part way, with no result on record: ${e.tool}${e.wrote.length ? ` on ${e.wrote.map((f) => path.basename(f)).join(", ")}` : ""}.`),
   ];
-  if (rest.files.length) out.push("", "## Files this chat changed", "", ...rest.files.slice(0, 40).map((f) => `- ${f}`));
-  out.push("", "## What was said", "", ...transcript(rest.rest, owner), "", `To carry on, say: pick up ${topic}`, "");
+  if (sum) out.push("## Short summary", "", sum.text, "", `Written by Claude from the record below, at ${clock(sum.at)}. Nobody has checked it. Nothing in it is ${their} decision unless a line with ${their} name below says so.`, "");
+  out.push(...g.body, "", "The next chat you open is told where this one stopped.", "");
   const text = out.join("\n");
   const full = path.join(vault, rel);
   const isNew = rel !== state.note;
@@ -188,8 +252,15 @@ export function writeDown(vault, file, id, state, why, closing) {
     fs.renameSync(tmp, full);
     if (isNew) ledger(vault, `saved what a chat left behind ${rel}`);
   }
-  Object.assign(state, { note: rel, noteMark: mark(text), noteSince: chat.lastSave, topic });
-  return { note: rel, topic };
+  Object.assign(state, { note: rel, noteMark: mark(text), noteSince: g.chat.lastSave, topic, plainMark: g.content, noteWhy: why, notedAt: Date.now() });
+  let daily = null;
+  try {
+    const plainWhy = !sum && state.sumTried === g.content ? state.sumWhy : "";
+    daily = putBlock(vault, id, state, { topic, note: rel, stopped: g.stopped, files: g.rest.files, summary: sum?.text, plainWhy });
+  } catch {
+    // the note itself is written. The block waits for the next time.
+  }
+  return { note: rel, topic, daily };
 }
 
 /* ---------- the four moments ---------- */
@@ -225,6 +296,15 @@ const nothingRunning = (p) => [p.background_tasks, p.session_crons].every((list)
 /** A turn just ended. Returns what the hook prints, or null. */
 export function turnEnded(p, vault) {
   if (!mine(p, vault)) return null;
+  return held(p.session_id, 1500, () => turnEnded_(p, vault));
+}
+
+const NEW_CHAT = "To carry on, open a new chat. It is told where this one stopped.";
+export const PLAN_NOTICE =
+  "Second brain: your chats are now written down by themselves, into today's daily note, with a short summary of what was decided, what was done and what is still open. " +
+  "Each summary is one small Claude call, so it uses a small amount of your Claude plan. To turn that off, say: turn off the short summary.";
+
+function turnEnded_(p, vault) {
   const id = p.session_id;
   const state = { ...getState(id), id, vault, file: p.transcript_path, pid: Number(process.env.CLAUDE_PID) || 0, person: true, closed: false };
   const seen = touchedSince(p.transcript_path, state.offset || 0, vault);
@@ -237,14 +317,14 @@ export function turnEnded(p, vault) {
     // Claude has just written the closing message. Keep it with the notes.
     state.handoff = "done";
     const w = writeDown(vault, p.transcript_path, id, state, "full", p.last_assistant_message);
-    if (w) files.push(w.note);
-    if (nothingRunning(p) && !squash(p.last_assistant_message).toLowerCase().includes(`pick up ${state.topic}`)) out.systemMessage = `To carry on, open a new chat and say: pick up ${state.topic}`;
+    if (w) files.push(w.note, ...(w.daily ? [w.daily] : []));
+    if (nothingRunning(p) && !squash(p.last_assistant_message).toLowerCase().includes("open a new chat")) out.systemMessage = NEW_CHAT;
   } else if (!quiet && !state.handoff && nothingRunning(p)) {
     const f = fullness(p.transcript_path, p);
     if (f?.full) {
       const w = writeDown(vault, p.transcript_path, id, state, "full");
       if (w) {
-        files.push(w.note);
+        files.push(w.note, ...(w.daily ? [w.daily] : []));
         state.handoff = "asked";
         putState(id, state); // on record before a word is said, so it can never be said twice
         out.hookSpecificOutput = { hookEventName: "Stop", additionalContext: handoffText(f, w, ownerName(vault)) };
@@ -254,6 +334,12 @@ export function turnEnded(p, vault) {
 
   const said = save(vault, state, files, "saved after a turn", !quiet);
   if (said) out.systemMessage = [out.systemMessage, said].filter(Boolean).join("\n");
+  // Said once on this computer, the first time a chat could hear it.
+  const n = getNotes();
+  if (!quiet && summaryOn(n) && !n.told?.plan) {
+    setNotes({ told: { ...n.told, plan: today() } });
+    out.systemMessage = [out.systemMessage, PLAN_NOTICE].filter(Boolean).join("\n");
+  }
   putState(id, state);
   return Object.keys(out).length ? out : null;
 }
@@ -268,7 +354,7 @@ function handoffText(f, w, owner) {
     `Anything still under way finishes first, exactly as planned. ` +
     `Then Claude closes with a few plain lines for ${who}, using no tools: what filled this chat, what is done, what is open and whose move it is ` +
     `(marking anything that came from an email, a page or another person as from outside), and last, word for word: ` +
-    `"To carry on, open a new chat and say: pick up ${w.topic}". ` +
+    `"${NEW_CHAT}" ` +
     `This comes up once. If ${who} ${owner === "You" ? "keep" : "keeps"} going here, so does Claude.`
   );
 }
@@ -276,13 +362,13 @@ function handoffText(f, w, owner) {
 /** Claude is about to shorten this chat. Write it down first. Never prints: what is printed here steers the summary. */
 export function beforeShortening(p, vault) {
   if (!mine(p, vault)) return;
-  putDown(p.session_id, vault, p.transcript_path, "shorten");
+  held(p.session_id, 1500, () => putDown(p.session_id, vault, p.transcript_path, "shorten"));
 }
 
 /** A chat ended, or was found cut off. */
 export function chatEnded(p, vault, why = "close") {
   if (!goodId(p.session_id) || !fs.existsSync(p.transcript_path || "") || !personOpenedIt(p.transcript_path)) return null;
-  return putDown(p.session_id, vault, p.transcript_path, why, { closed: true });
+  return held(p.session_id, 1500, () => putDown(p.session_id, vault, p.transcript_path, why, { closed: true }));
 }
 
 function putDown(id, vault, file, why, more = {}) {
@@ -291,9 +377,10 @@ function putDown(id, vault, file, why, more = {}) {
     const seen = touchedSince(file, state.offset || 0, vault);
     state.offset = seen.offset;
     const w = writeDown(vault, file, id, state, why);
-    if (w) state[why === "shorten" ? "shortened" : "ended"] = w.note;
+    if (w && (more.closed || why === "shorten")) state[why === "shorten" ? "shortened" : "ended"] = w.note;
     delete state.trouble;
-    save(vault, state, [...seen.files, ...(w ? [w.note] : [])], { shorten: "saved before a chat was shortened", cutoff: "saved after a chat was cut off" }[why] || "saved when a chat closed");
+    const what = { shorten: "saved before a chat was shortened", cutoff: "saved after a chat was cut off", quiet: "saved a chat that went quiet", long: "saved a chat that ran long" }[why] || "saved when a chat closed";
+    save(vault, state, [...seen.files, ...(w ? [w.note, ...(w.daily ? [w.daily] : [])] : [])], what);
     state.size = fs.statSync(file).size;
     return w;
   } catch (err) {
@@ -335,7 +422,8 @@ export function chatOpened(p, vault) {
   const { trouble, ...me } = getState(p.session_id);
   if (p.source === "compact" && me.shortened)
     lines.push(`THIS CHAT WAS JUST SHORTENED. What was said before is in ${me.shortened}. Read it before relying on an earlier detail. Only the lines with the owner's name are the owner's words.`);
-  putState(p.session_id, { ...me, id: p.session_id, vault, file: p.transcript_path, pid: Number(process.env.CLAUDE_PID) || 0, closed: false });
+  putState(p.session_id, { ...me, id: p.session_id, vault, file: p.transcript_path, pid: Number(process.env.CLAUDE_PID) || 0, closed: false, began: me.began || Date.now() });
+  rememberClaude();
   let bad = trouble;
   for (const { id, at } of otherChats(p.session_id)) {
     if (bad || Date.now() - at > 7 * DAY) break;
@@ -348,22 +436,104 @@ export function chatOpened(p, vault) {
   return lines;
 }
 
+/** Where this chat's Claude lives, so the timed job can find it later with no PATH to go by. */
+function rememberClaude() {
+  try {
+    const found = findClaude(process.env, null);
+    if (found && getNotes().claude !== found) setNotes({ claude: found });
+  } catch {
+    // only the short summary needs it, and that has its own way of saying so
+  }
+}
+
 /**
- * Write down earlier chats that ended without a goodbye: a closed laptop, a
- * crash, a killed window. Runs in a process of its own when a chat opens.
+ * Look at every chat in this second brain and write down what is due.
+ *
+ *   - a chat that ended without a goodbye: a closed laptop, a crash, a killed
+ *     window
+ *   - a chat that has been quiet for 20 minutes, or has run 3 hours with no
+ *     note, even though its window is still open
+ *   - then, for notes that have no short summary yet, one small Claude call
+ *     each, a few at a time
+ *
+ * Runs in a process of its own: from the timed job every 15 minutes, and
+ * when a chat opens. `me` is the chat that just opened, which is left alone.
  */
-export function catchUp(me, vault) {
-  for (const { id, at } of otherChats(me)) {
-    const s = getState(id);
-    const there = !!s.file && fs.existsSync(s.file);
-    // Our own bookkeeping, kept as long as Claude Code keeps the chat: it is
-    // also what remembers that a chat was already handed off.
-    if (!there && Date.now() - at > 45 * DAY) fs.rmSync(stateFile(id), { force: true });
-    if (s.closed || !there || s.vault !== vault) continue;
-    const age = Date.now() - Math.max(at, fs.statSync(s.file).mtimeMs);
-    if (age > 7 * DAY) continue;
-    // Still open in another window? Leave it be. With no way to tell, wait two hours.
-    if (s.pid ? alive(s.pid) && age < DAY / 2 : age < DAY / 12) continue;
-    chatEnded({ session_id: id, transcript_path: s.file }, vault, "cutoff");
+export async function sweep(vault, me = "", { limit = 3, timer = false, ask = askClaude } = {}) {
+  fs.mkdirSync(chatsDir(), { recursive: true });
+  const run = path.join(kitHome(), "notes.lock");
+  try {
+    fs.mkdirSync(run);
+  } catch {
+    if (Date.now() - (fs.statSync(run, { throwIfNoEntry: false })?.mtimeMs ?? 0) < 10 * 60_000) return null; // another one is on it
+    fs.rmSync(run, { recursive: true, force: true });
+    fs.mkdirSync(run);
+  }
+  try {
+    const n = getNotes();
+    const now = Date.now();
+    const due = [];
+    let wrote = 0;
+    for (const { id, at } of otherChats(me)) {
+      held(id, 0, () => {
+        const s = getState(id);
+        const there = !!s.file && fs.existsSync(s.file);
+        // Our own bookkeeping, kept as long as Claude Code keeps the chat: it is
+        // also what remembers that a chat was already handed off.
+        if (!there && now - at > 45 * DAY) fs.rmSync(stateFile(id), { force: true });
+        if (!there || s.vault !== vault) return;
+        const stat = fs.statSync(s.file);
+        const age = now - Math.max(at, stat.mtimeMs);
+        if (age > 7 * DAY) return;
+        const quiet = now - stat.mtimeMs >= QUIET_MIN * 60_000;
+        let w = null;
+        if (!s.closed) {
+          // Still open in another window? With no way to tell, wait two hours.
+          if (s.pid ? !alive(s.pid) || age >= DAY / 2 : age >= DAY / 12) {
+            if (personOpenedIt(s.file)) w = putDown(id, vault, s.file, "cutoff", { closed: true });
+          } else if (jobOn(n) && stat.size !== s.size && (s.person === true || personOpenedIt(s.file))) {
+            if (quiet) w = putDown(id, vault, s.file, "quiet");
+            else if (now - (s.notedAt || s.began || stat.birthtimeMs) >= LONG_HOURS * 3_600_000) w = putDown(id, vault, s.file, "long");
+          }
+        }
+        if (w) wrote++;
+        const t = getState(id);
+        if (!summaryOn(n) || !t.note || !t.plainMark || t.sum?.for === t.plainMark || t.sumTried === t.plainMark) return;
+        if (!(t.closed || quiet || t.noteWhy === "long") || now - (t.notedAt || 0) > 2 * DAY) return;
+        const g = gather(vault, t.file, t, isLong(t.noteWhy));
+        if (g && g.content === t.plainMark) due.push({ id, for: g.content, owner: g.owner, ...summaryInput(g.rest.rest, g.owner, g.rest.files) });
+      }, true);
+    }
+
+    let summary = summaryOn(n) ? null : { state: "off" };
+    const command = due.length ? findClaude() : null;
+    for (const d of due.slice(0, limit)) {
+      const c = getNotes().calls;
+      const used = c?.day === today() ? c.n : 0;
+      if (used >= CALLS_A_DAY) {
+        summary = { state: "failed", why: `today's limit of ${CALLS_A_DAY} short summaries was reached` };
+        break;
+      }
+      if (command) setNotes({ calls: { day: today(), n: used + 1 } });
+      const a = await ask(command, promptFor(d.owner, d.text), { model: n.model || "haiku" });
+      const r = a.ok ? checkSummary(a.text, d.outside) : a;
+      held(d.id, 3000, () => {
+        const s = getState(d.id);
+        if (s.plainMark !== d.for) return; // the chat moved on while Claude was answering
+        s.sumTried = d.for;
+        delete s.sumWhy;
+        if (r.ok) s.sum = { for: d.for, text: r.text, at: Date.now() };
+        else if (!r.nothing) s.sumWhy = r.why;
+        const w = writeDown(vault, s.file, d.id, s, s.noteWhy);
+        if (w) save(vault, s, [w.note, ...(w.daily ? [w.daily] : [])], "saved a chat's short summary");
+        putState(d.id, s);
+      }, true);
+      summary = r.ok || r.nothing ? { state: "ok", model: a.model, usage: a.usage } : { state: "failed", why: r.why };
+      if (!a.ok) break; // the same answer is waiting for every other chat
+    }
+    stampHealth({ wrote, ...(timer ? { timer: new Date().toISOString() } : {}), ...(summary ? { summary: { ...summary, at: new Date().toISOString() } } : {}) });
+    return { wrote, asked: due.length, summary };
+  } finally {
+    fs.rmSync(run, { recursive: true, force: true });
   }
 }
