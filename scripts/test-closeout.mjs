@@ -121,6 +121,8 @@ function makeWorld() {
     const child = spawn(process.execPath, [script, ...args], { env: { ...env, ...extra }, cwd: home, stdio: ["pipe", "pipe", "pipe"] });
     let out = "";
     const r = { child, over: false };
+    const tooLong = setTimeout(() => child.kill("SIGKILL"), 90_000); // a test may fail, it may never hang
+    child.on("close", () => clearTimeout(tooLong));
     child.stdout.on("data", (d) => (out += d));
     child.stderr.on("data", (d) => (out += d));
     r.done = new Promise((res) => child.on("close", (code) => ((r.over = true), res({ code, out: out.trim() }))));
@@ -619,7 +621,11 @@ fs.writeFileSync(${JSON.stringify(go)} + "-ready-1", "");
 while (!fs.existsSync(${JSON.stringify(go)})) await new Promise((r) => setTimeout(r, 5));
 const state = {};
 let n = 0;
-while (!fs.existsSync(${JSON.stringify(over)})) putBlock(vault, "abcdef12-0000-4000", state, { topic: "kitchen", note: "daily/x.md", stopped: "version " + ++n + " of the last message", files: [] });
+const stop = Date.now() + 30_000;
+while (!fs.existsSync(${JSON.stringify(over)}) && Date.now() < stop) {
+  putBlock(vault, "abcdef12-0000-4000", state, { topic: "kitchen", note: "daily/x.md", stopped: "version " + ++n + " of the last message", files: [] });
+  await new Promise((r) => setTimeout(r, 1)); // the other writer gets its turns
+}
 putBlock(vault, "abcdef12-0000-4000", state, { topic: "kitchen", note: "daily/x.md", stopped: "the last version of the last message", files: [] });
 console.log(n);`
     );
@@ -631,11 +637,15 @@ fs.writeFileSync(${JSON.stringify(go)} + "-ready-2", "");
 while (!fs.existsSync(${JSON.stringify(go)})) await new Promise((r) => setTimeout(r, 5));
 const end = Date.now() + 1500;
 let n = 0;
-while (Date.now() < end && n < 300) {
-  appendDaily(vault, "capture number " + ++n + " end");
-  await new Promise((r) => setTimeout(r, 3)); // nobody captures faster than this, and the other writer gets its turns
+try {
+  while (Date.now() < end && n < 300) {
+    appendDaily(vault, "capture number " + (n + 1) + " end");
+    n++;
+    await new Promise((r) => setTimeout(r, 3)); // nobody captures faster than this, and the other writer gets its turns
+  }
+} finally {
+  fs.writeFileSync(${JSON.stringify(over)}, ""); // whatever happened here, the other writer is told to stop
 }
-fs.writeFileSync(${JSON.stringify(over)}, "");
 console.log(n);`
     );
     const a = w.go(blocks);

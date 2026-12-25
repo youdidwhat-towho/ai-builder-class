@@ -54,7 +54,9 @@ export function ensureDaily(vault, date = today()) {
     // today must not both start one: the second would wipe what the first put in.
     fs.writeFileSync(file, `# ${date}\n\n`, { encoding: "utf8", flag: "wx" });
   } catch (err) {
-    if (err.code !== "EEXIST") throw err;
+    // There already. Windows can also refuse for an instant while another
+    // writer swaps the note: if the note is there, that is all that matters.
+    if (err.code !== "EEXIST" && !fs.existsSync(file)) throw err;
   }
   return file;
 }
@@ -117,17 +119,38 @@ export function takeTurn(dir, { wait = 0, stale = 5000 } = {}) {
         }
       };
     } catch {
-      const at = fs.statSync(dir, { throwIfNoEntry: false })?.mtimeMs;
-      if (at && Date.now() - at > stale) fs.rmSync(dir, { recursive: true, force: true });
-      else if (Date.now() >= end) return null;
-      else Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 8);
+      // Nothing in here may throw: whoever is waiting for a turn must get an answer, yes or no.
+      let old = false;
+      try {
+        const at = fs.statSync(dir, { throwIfNoEntry: false })?.mtimeMs;
+        old = !!at && Date.now() - at > stale;
+        if (old) fs.rmSync(dir, { recursive: true, force: true });
+      } catch {
+        old = false; // somebody else is at it this instant
+      }
+      if (old) continue;
+      if (Date.now() >= end) return null;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 8);
     }
   }
 }
 
 /** Add text to the end of a daily note, in turn with the kit's other writers. */
 export function addToDaily(file, text) {
-  dailyLock(() => fs.appendFileSync(file, text, "utf8"), { anyway: true });
+  dailyLock(
+    () => {
+      // Windows refuses to open a file in the instant another writer swaps it. A capture waits and tries again.
+      for (let n = 0; ; n++) {
+        try {
+          return fs.appendFileSync(file, text, "utf8");
+        } catch (err) {
+          if (n >= 20 || !/^(EPERM|EBUSY|EACCES)$/.test(err.code)) throw err;
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+        }
+      }
+    },
+    { anyway: true }
+  );
 }
 
 /** Append a timestamped line to today's note. The one capture door. */
