@@ -280,7 +280,9 @@ export function readChat(file, name = "") {
         // check the short summary against them. No note ever carries it. Every
         // step counts, not only a look outside: a letter can be read from a
         // file or fetched by a command just as well.
-        call.brought = resultText(s.brought).slice(0, 200_000);
+        const all = resultText(s.brought);
+        call.brought = all.slice(0, 200_000);
+        if (all.length > 200_000) call.cut = true; // more came back than is kept: then nothing of Claude's can be shown to be its own
         if (call.save && !s.error) {
           chat.lastSave = Math.max(chat.lastSave, chat.events.indexOf(call));
           chat.saves++;

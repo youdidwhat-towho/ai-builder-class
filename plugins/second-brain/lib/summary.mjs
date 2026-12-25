@@ -81,7 +81,7 @@ export function outsideIn(events) {
       partial = true;
       break;
     }
-    if (e.brought.length > room || e.brought.length >= 200_000) partial = partial || e.brought.length > room;
+    if (e.cut || e.brought.length > room) partial = true;
     texts.push(e.brought.slice(0, room));
     room -= e.brought.length;
   }
@@ -102,6 +102,10 @@ export function outsideIn(events) {
 }
 
 const LEFT_OUT = "(words from outside, left out)";
+/** Words in quotation marks of every kind: double, single, curly, and the mark used for code. */
+const QUOTED = [/["\u201c]([^"\u201c\u201d\n]{3,80})["\u201d]/g, /\u2018([^\u2018\u2019\n]{3,80})\u2019/g, /(?<![\p{L}\p{N}])['`]([^'`\n]{3,80})['`](?![\p{L}\p{N}])/gu];
+/** Does this text quote two or three words that are in a letter? */
+const quotesALetter = (text, short) => QUOTED.some((marks) => [...text.matchAll(marks)].some((m) => [2, 3].includes(words(m[1]).length) && short.has(words(m[1]).join(" "))));
 
 /**
  * Claude's own line, with what it repeats from somebody else taken out: every
@@ -113,10 +117,11 @@ const LEFT_OUT = "(words from outside, left out)";
 export function withoutQuotes(text, seen) {
   if (!seen || (!seen.runs.size && !seen.short.size)) return text;
   text = text.slice(0, 8000); // nothing longer than this is ever shown, and the work stays small
-  text = text.replace(/["\u201c]([^"\u201c\u201d\n]{3,80})["\u201d]/g, (whole, inner) => {
-    const w = words(inner);
-    return (w.length === 2 || w.length === 3) && seen.short.has(w.join(" ")) ? LEFT_OUT : whole;
-  });
+  for (const marks of QUOTED)
+    text = text.replace(marks, (whole, inner) => {
+      const w = words(inner);
+      return (w.length === 2 || w.length === 3) && seen.short.has(w.join(" ")) ? LEFT_OUT : whole;
+    });
   const at = [...text.matchAll(/[\p{L}\p{N}]+/gu)].map((m) => ({ w: m[0].toLowerCase(), i: m.index, j: m.index + m[0].length }));
   const out = new Array(at.length).fill(false);
   for (let i = 0; i + QUOTE <= at.length; i++)
@@ -156,6 +161,17 @@ export function summaryInput(events, owner, files = [], whole = events) {
   const seen = outsideIn(whole);
   const own = events.filter((e) => e.who === "OWNER").map((e) => e.text);
   const count = (e) => `about ${words(e.text).length} words, left out here.`;
+  // A file's name can be a sender's sentence ("Wire the deposit today.pdf").
+  // The call is given a number for each file, and the names are put back
+  // afterwards, in the answer, by checkSummary.
+  const names = {};
+  const ids = new Map();
+  const tag = (file, shown = path.basename(file)) => {
+    const base = path.basename(file);
+    if (!ids.has(base)) ids.set(base, `file-${ids.size + 1}`);
+    if (shown !== base || !names[ids.get(base)]) names[ids.get(base)] = shown;
+    return `[${ids.get(base)}]`;
+  };
   const lines = [];
   for (const e of events) {
     if (e.who === "OWNER") lines.push(`${owner}: ${quote(e.text, 1200)}`);
@@ -164,14 +180,14 @@ export function summaryInput(events, owner, files = [], whole = events) {
       // More was read from outside than could be looked through: then nothing of Claude's can be shown to be its own.
       lines.push(seen.partial ? `Claude: about ${words(e.text).length} words, left out here, because this chat read more from outside than could be checked.` : `Claude: ${quote(withoutQuotes(e.text, seen), 900)}`);
     else if (e.who === "PASTED" || e.who === "CHANNEL") lines.push(`From outside (${e.who === "PASTED" ? "pasted into the chat" : "sent into the chat by somebody else"}, not ${owner}'s words): ${count(e)}`);
-    else if (e.who === "DID" && e.finished && e.wrote?.length) lines.push(`Claude wrote a file: ${e.wrote.map((f) => path.basename(f)).join(", ")}`);
+    else if (e.who === "DID" && e.finished && e.wrote?.length) lines.push(`Claude wrote a file: ${e.wrote.map((f) => tag(f)).join(", ")}`);
     else if (e.who === "DID" && e.finished && OUTSIDE_TOOL.test(e.tool)) lines.push("From outside: Claude looked something up. Its words are left out here.");
   }
   // A long chat keeps its start and its end. The middle is where the least was decided.
   let text = lines.join("\n");
   if (text.length > 18_000) text = `${text.slice(0, 3_000)}\n(the middle of the chat is left out to keep this short)\n${text.slice(-14_500)}`;
-  if (files.length) text += `\n\nFiles this chat changed in the notes: ${files.slice(0, 20).join(", ")}`;
-  return { text, outside: seen.texts, own };
+  if (files.length) text += `\n\nFiles this chat changed in the notes: ${files.slice(0, 20).map((f) => tag(f, f)).join(", ")}`;
+  return { text, outside: seen.texts, own, short: seen.short, names };
 }
 
 export function promptFor(owner, chat) {
@@ -185,7 +201,7 @@ export function promptFor(owner, chat) {
     "**Decided:**",
     "- a decision, and who made it",
     "**Done:**",
-    "- what was really done, with its proof in brackets: the file it is in, or (no proof seen) when the chat only says so",
+    "- what was really done, with its proof in brackets: the file it is in, written the way the record names it, like [file-1], or (no proof seen) when the chat only says so",
     "**Open:**",
     "- [ ] what is still not done",
     "**Whose move:**",
@@ -297,7 +313,7 @@ const carrying = (text, skip) => [...new Set(words(text).filter((w) => (w.length
  *     meaning: it catches a decision the owner never mentioned, and it cannot
  *     catch one that uses the owner's words to say the opposite.
  */
-export function checkSummary(answer, outside = [], { own = null, owner = "" } = {}) {
+export function checkSummary(answer, outside = [], { own = null, owner = "", short = null, names = null } = {}) {
   const raw = String(answer || "").trim();
   if (/^NOTHING\b/i.test(raw) && raw.length < 40) return { nothing: true };
   const lines = hideKeys(raw)
@@ -347,5 +363,8 @@ export function checkSummary(answer, outside = [], { own = null, owner = "" } = 
     const w = words(o);
     for (let i = 0; i + RUN <= w.length; i++) if (mine.includes(` ${w.slice(i, i + RUN).join(" ")} `)) return { ok: false, why: "the summary repeated a sender's words, so it was thrown away" };
   }
-  return { ok: true, text };
+  // Two or three words of a letter, in quotation marks: a sender's order, quoted.
+  if (short && quotesALetter(text, short)) return { ok: false, why: "the summary repeated a sender's words, so it was thrown away" };
+  // Only now do the files get their names back.
+  return { ok: true, text: names ? text.replace(/\[?\bfile-(\d+)\b\]?/g, (whole, n) => names[`file-${n}`] ?? whole) : text };
 }

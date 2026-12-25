@@ -49,15 +49,16 @@ export function dailyFile(vault, date = today()) {
 export function ensureDaily(vault, date = today()) {
   const file = dailyFile(vault, date);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  try {
-    // Made in one step, or not at all. Two writers that both find no note for
-    // today must not both start one: the second would wipe what the first put in.
-    fs.writeFileSync(file, `# ${date}\n\n`, { encoding: "utf8", flag: "wx" });
-  } catch (err) {
-    // There already. Windows can also refuse for an instant while another
-    // writer swaps the note: if the note is there, that is all that matters.
-    if (err.code !== "EEXIST" && !fs.existsSync(file)) throw err;
-  }
+  again(() => {
+    try {
+      // Made in one step, or not at all. Two writers that both find no note for
+      // today must not both start one: the second would wipe what the first put in.
+      fs.writeFileSync(file, `# ${date}\n\n`, { encoding: "utf8", flag: "wx" });
+    } catch (err) {
+      // There already, and that is all that matters.
+      if (err.code !== "EEXIST" && !fs.existsSync(file)) throw err;
+    }
+  });
   return file;
 }
 
@@ -137,20 +138,22 @@ export function takeTurn(dir, { wait = 0, stale = 5000 } = {}) {
 
 /** Add text to the end of a daily note, in turn with the kit's other writers. */
 export function addToDaily(file, text) {
-  dailyLock(
-    () => {
-      // Windows refuses to open a file in the instant another writer swaps it. A capture waits and tries again.
-      for (let n = 0; ; n++) {
-        try {
-          return fs.appendFileSync(file, text, "utf8");
-        } catch (err) {
-          if (n >= 20 || !/^(EPERM|EBUSY|EACCES)$/.test(err.code)) throw err;
-          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
-        }
-      }
-    },
-    { anyway: true }
-  );
+  dailyLock(() => again(() => fs.appendFileSync(file, text, "utf8")), { anyway: true });
+}
+
+/**
+ * Windows refuses to open a file in the instant another writer swaps it. Wait
+ * and try again, for half a second at most. Any other trouble is passed on.
+ */
+export function again(fn) {
+  for (let n = 0; ; n++) {
+    try {
+      return fn();
+    } catch (err) {
+      if (n >= 20 || !/^(EPERM|EBUSY|EACCES)$/.test(err.code)) throw err;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+    }
+  }
 }
 
 /** Append a timestamped line to today's note. The one capture door. */

@@ -51,6 +51,11 @@ Open as a thing to check. That last check looks at words, not at meaning, and
 three words in a row can still be repeated, so read a summary as Claude's
 note, never as your signature.
 
+A file's name is not given to the call either, because a sender can name an
+attachment with a sentence: the call sees a number, and the name is put back
+in the answer. And a line you typed is never left out of a chat's note, however
+long the chat gets.
+
 **Nothing in a daily note is written over.** Everything the kit writes there
 takes turns, a chat's block is brought up to date only after a last look that
 the note has not changed, and a line added in that same instant is carried

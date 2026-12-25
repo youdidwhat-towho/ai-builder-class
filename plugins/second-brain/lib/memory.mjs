@@ -174,10 +174,13 @@ function transcript(events, owner, seen) {
       if (lines.at(-1)?.text !== text) lines.push({ keep: 1, text });
     }
   }
-  // Long chats: Claude's oldest lines go first, the owner's words last.
+  // Long chats: Claude's oldest lines go first, then what came from outside.
+  // The owner's own lines are never left out: since 3.12.0 a note is brought
+  // up to date while the chat goes on, and a line that was in it must not
+  // disappear from it later.
   let size = lines.reduce((n, l) => n + l.text.length, 0);
   let dropped = 0;
-  for (const level of [1, 2, 3])
+  for (const level of [1, 2])
     for (let i = 0; i < lines.length - 6 && size > 40_000; i++)
       if (lines[i] && lines[i].keep === level) {
         size -= lines[i].text.length;
@@ -205,7 +208,11 @@ function gather(vault, file, state, long, closing) {
   const seen = outsideIn(chat.events);
   const lastWord = closing || [...rest.rest].reverse().find((e) => e.who === "CLAUDE" && !e.notReal)?.text;
   // This line goes into the daily note and into the next chat's greeting.
-  const stopped = lastWord ? cut(hideKeys(squash(withoutQuotes(lastWord, seen))).replace(/\*/g, ""), 2500) : "";
+  const stopped = !lastWord
+    ? ""
+    : seen.partial
+      ? "This chat read more from outside than could be checked, so Claude's last message is not repeated here. It is in the record below."
+      : cut(hideKeys(squash(withoutQuotes(lastWord, seen))).replace(/\*/g, ""), 2500);
   const body = [
     "## Where it stopped",
     "",
@@ -560,7 +567,7 @@ export async function sweep(vault, me = "", { limit = 3, timer = false, ask = as
         break;
       }
       const a = await asking;
-      const r = a.ok ? checkSummary(a.text, d.outside, { own: d.own, owner: d.owner }) : a;
+      const r = a.ok ? checkSummary(a.text, d.outside, { own: d.own, owner: d.owner, short: d.short, names: d.names }) : a;
       try {
         held(d.id, 3000, () => {
           const before = getState(d.id);

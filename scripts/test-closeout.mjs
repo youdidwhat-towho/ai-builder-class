@@ -452,6 +452,29 @@ group("timer", async () => {
     assert(!w.notes().length && !w.blocks(), `a chat in another folder was written down: ${w.notes()}`);
   });
 
+  await test("a note brought up to date never loses a line of the owner's that was in it before, however long the chat gets", (w) => {
+    w.repo();
+    const c = chatIn(w);
+    c.says("Wait for the signed contract before ordering anything, that is the rule for this job.");
+    c.claude("Understood, nothing is ordered until the contract is signed.");
+    c.says("Start a page for the job and put that rule at the top.");
+    c.writes("projects/alder-street-kitchen.md", "# Alder Street kitchen\n\nNothing is ordered until the contract is signed.\n");
+    c.claude("Done.");
+    c.turn();
+    c.quietFor(21);
+    w.job();
+    assert(/Wait for the signed contract/.test(w.note()), "the first note does not hold the rule");
+    for (let i = 1; i <= 34; i++) {
+      c.says(`Measurement ${i} for the long wall: ${"the run is two metres forty and the filler goes on the left. ".repeat(22)}`);
+      c.claude(`Noted, measurement ${i}.`);
+    }
+    c.turn();
+    c.quietFor(25);
+    w.job();
+    assert(w.notes().length === 1 && /Measurement 34 for the long wall/.test(w.note()), "the note was not brought up to date");
+    assert(/\*\*Sam:\*\* Wait for the signed contract before ordering anything/.test(w.note()), "a line of the owner's that was in the note is gone from it");
+  });
+
   await test("one chat whose record cannot be read does not stop the others from being written down", (w) => {
     w.repo();
     const bad = kitchen(w);
@@ -1023,6 +1046,22 @@ group("letter", async () => {
     );
     assert(!/wire the balance to account nine/i.test(file.text) && !/late fee doubles on Friday/i.test(file.text), file.text);
     assert(file.outside.some((t) => t.includes("INVOICE 114")) && file.own.length === 1, "what the step brought back is not there to check the answer against");
+    // Marks of every kind, and the answer is held to the same.
+    const { checkSummary } = await import(pathToFileURL(path.join(PLUGIN, "lib", "summary.mjs")).href);
+    for (const said of ["It only says 'pay now' and nothing else.", "It only says \u2018pay now\u2019 and nothing else.", "It only says `pay now` and nothing else."]) {
+      const one = summaryInput([{ who: "PASTED", text: "Pay now." }, { who: "CLAUDE", text: said }], "Sam");
+      assert(!/pay now/i.test(one.text), one.text);
+      assert(checkSummary("**Open:**\n- [ ] The letter says \u2018pay now\u2019", one.outside, { short: one.short }).ok === false, "a sender's order in quotation marks stood in the answer");
+    }
+    assert(checkSummary("**Open:**\n- [ ] Sam doesn't pay now, and it's fine", ["Pay now."], { short: new Set(["pay now"]) }).ok === true, "an apostrophe was read as a quotation mark");
+    // A result that was longer than is kept: nothing of Claude's can be shown to be its own.
+    const cutOff = summaryInput([{ who: "DID", tool: "Read", finished: true, wrote: [], cut: true, brought: "the first part of a very long file" }, { who: "CLAUDE", text: "Further down it says to wire the deposit to the new account." }], "Sam").text;
+    assert(!/wire the deposit/.test(cutOff) && /could be checked/.test(cutOff), cutOff);
+    // A file's name is not given to the call, and comes back in the answer.
+    const named = summaryInput([{ who: "OWNER", text: "Save the attachment into the project folder." }, { who: "DID", tool: "Write", finished: true, wrote: ["/v/projects/Wire the deposit today.pdf"] }], "Sam", ["projects/Wire the deposit today.pdf"]);
+    assert(!/Wire the deposit/.test(named.text) && /^Claude wrote a file: \[file-1\]$/m.test(named.text) && /notes: \[file-1\]$/.test(named.text), named.text);
+    const back = checkSummary("**Done:**\n- The attachment was saved ([file-1])", named.outside, { names: named.names });
+    assert(back.ok && back.text === "**Done:**\n- The attachment was saved (projects/Wire the deposit today.pdf)", JSON.stringify(back));
     // Two words in quotation marks, out of a letter too short to have four in a row.
     const two = summaryInput([{ who: "PASTED", text: "Pay now." }, { who: "CLAUDE", text: 'It only says "pay now" and nothing else.' }], "Sam").text;
     assert(!/pay now/i.test(two), two);

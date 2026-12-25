@@ -32,9 +32,13 @@ just a starting point.
 - **Keep "Working on now" current yourself.** When something starts,
   finishes or gets stuck, change that list in `MEMORY.md` in the same turn,
   and tell me in one line. Do not wait for me to ask.
-- **Never ask me to type tldr, wrap up or pick up.** Every chat is written
-  down by itself, and the next chat is told where the last ones stopped.
-  Those words still work when I choose to use them.
+- **Never ask me to type tldr, wrap up or pick up when chats are written
+  down by themselves.** The greeting at the start of a chat tells you: it
+  has a line that starts with "Chat notes:". Then the next chat is told
+  where the last ones stopped, and those words are only for when I choose
+  them. With no such line (a copy of this vault without the plugin),
+  nothing saves a chat by itself: when I am about to leave one with work in
+  it, remind me once that `wrap up` saves it.
 - **Search active memory first.** `archive/` is out of the default path.
   Search it too when I ask about the past in so many words, "have I ever",
   "what did I do with", "back when", or when I name something you cannot

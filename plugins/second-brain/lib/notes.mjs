@@ -10,7 +10,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { today, ensureDaily, dailyLock, takeTurn } from "./vault.mjs";
+import { today, ensureDaily, dailyLock, takeTurn, again } from "./vault.mjs";
 import { kitHome } from "./platform.mjs";
 
 export const QUIET_MIN = 20; // a chat this quiet is written down
@@ -61,7 +61,10 @@ export function setNotes(change, { said = false } = {}) {
     // A file that cannot be read is replaced only when the person says what
     // they want (`said`). Anything the kit notes down by itself waits, so it
     // can never switch the summary back on by writing a fresh file.
-    return cur.broken && !said ? cur : write(cur, change);
+    if (cur.broken && !said) return cur;
+    // Nobody knows what the unreadable file said about the summary. It stays
+    // off until the person turns it on in so many words.
+    return write(cur.broken ? { summary: "off" } : cur, change);
   });
 }
 
@@ -192,7 +195,7 @@ export function putBlock(vault, id, state, { topic, note, stopped, files = [], s
       const { old } = find(body);
       const ours = old !== null && state.blockDay === today() && mark(old) === state.blockMark;
       if (!ours) {
-        fs.appendFileSync(file, `${body.endsWith("\n") ? "" : "\n"}\n${block}\n`, "utf8"); // adding to the end never writes over anything
+        again(() => fs.appendFileSync(file, `${body.endsWith("\n") ? "" : "\n"}\n${block}\n`, "utf8")); // adding to the end never writes over anything
         return true;
       }
       if (same(old, block)) return false;
@@ -255,7 +258,9 @@ export function rewrite(file, make, gap) {
     let fd = fs.openSync(file, "r");
     try {
       const held = all(fd);
-      const next = make(theirs ?? held);
+      // After a step that lost their text: theirs, and whatever was added to ours since.
+      const added = theirs !== null && ours !== null && held.startsWith(ours) ? held.slice(ours.length) : "";
+      const next = make(theirs === null ? held : theirs + added);
       if (next === null) {
         // Their text cannot take the change, and the file holds ours without
         // theirs. Put theirs back exactly as it was. The caller starts again.
@@ -263,7 +268,7 @@ export function rewrite(file, make, gap) {
         if (theirs !== null && ours !== null && held.startsWith(ours)) {
           fs.closeSync(fd);
           fd = null;
-          fs.writeFileSync(tmp, theirs + held.slice(ours.length), "utf8");
+          fs.writeFileSync(tmp, theirs + added, "utf8");
           if (fs.readFileSync(file, "utf8") === held) fs.renameSync(tmp, file);
         }
         return false;

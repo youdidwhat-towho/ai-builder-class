@@ -63,7 +63,8 @@ Delete this file. Then tell them:
 
 - Every time you open me, I'll tell you where you left off
 - Say "capture this: ..." any time, all day
-- You never have to save a chat. Each one is written down by itself, into
+- Only if this chat opened with a greeting that has a "Chat notes:" line:
+  you never have to save a chat. Each one is written down by itself, into
   that day's daily note
 - Type `/doctor` if anything ever seems broken
 
