@@ -56,7 +56,8 @@ now**. (It only finds an update when the kit's version number has gone up,
 which every release does.)
 
 Then **fully quit and reopen**, and run `/doctor`. The first time the new
-version opens, it moves the nightly jobs and the status bar over to itself.
+version opens, it moves the nightly jobs and the status bar over to itself,
+and from 3.12.0 it adds the job that writes your chats down every 15 minutes.
 You do nothing for that. (`/reload-plugins` loads the new skills without
 quitting, but the jobs only move when a chat opens.)
 

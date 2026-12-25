@@ -66,7 +66,13 @@ In the **Claude desktop app**, open the **Code** tab and pick your
 `second-brain` folder as the folder to work in. Say yes when it asks to read
 your files. **That permission is the whole point.** In a plain chat Claude can
 only talk. With the folder it can do the work, and the plugin's parts (the
-greeting, the change log, the nightly backup) run there too.
+greeting, the change log, the nightly backup, the chat notes) run there too.
+
+You never have to save a chat. Each one is written down by itself into that
+day's daily note, and the next chat you open is told where the last ones
+stopped. The short summary on each note is one small Claude call, so it uses a
+small amount of your Claude plan. Say "turn off the short summary" any time and
+you keep the notes without it.
 
 If the kit put a **Second Brain** icon on your desktop, double-clicking it does
 the same thing in a terminal window. Use whichever you like. You do not need

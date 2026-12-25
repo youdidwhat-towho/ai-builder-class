@@ -3,13 +3,16 @@
 //
 //   node scripts/test-closeout.mjs            everything
 //   node scripts/test-closeout.mjs summary    one group: greeting, timer,
-//                                             block, rules, summary, letter
+//                                             block, rules, summary, letter,
+//                                             install
 //
 // Made-up people and words only. Every test runs the real scripts in a
 // throwaway home folder and touches nothing else. No test here calls Claude:
 // the short summary is asked of a stand-in program, so what is tested is
 // everything around the call. The call itself was run for real once, by hand,
-// and that run is described in the pull request.
+// and that run is described in the pull request. The one exception is Windows
+// on a cloud machine, where the scheduled task is a real one, made and removed
+// by the test.
 
 import fs from "node:fs";
 import os from "node:os";
@@ -680,6 +683,105 @@ group("letter", async () => {
     assert(checkSummary("**Open:**\n- [ ] Wire the deposit of five thousand dollars to the new account", letter).ok === false, "seven of a sender's words in a row passed");
     assert(checkSummary("**Open:**\n- [ ] A letter asked for a deposit. Check it by phone first", letter).ok === true, "a line in its own words was thrown away");
   });
+});
+
+/* ---------- the timed job itself: put in place, taken away, brought by an update ---------- */
+
+group("install", async () => {
+  const MAC = process.platform === "darwin";
+  /** The runner setup leaves behind, pointing at this copy of the kit. */
+  const runner = (kit) => {
+    fs.mkdirSync(kit, { recursive: true });
+    fs.copyFileSync(path.join(PLUGIN, "lib", "run.mjs"), path.join(kit, "run.mjs"));
+    fs.writeFileSync(path.join(kit, "installed.json"), JSON.stringify({ root: PLUGIN }));
+  };
+
+  if (MAC) {
+    /** A stand-in for launchctl, so no test ever touches this Mac's own jobs. */
+    const stub = (w) => {
+      const bin = path.join(w.home, "bin");
+      fs.mkdirSync(bin, { recursive: true });
+      fs.writeFileSync(path.join(bin, "launchctl"), `#!/bin/sh\necho "$@" >> "${w.home}/launchctl.log"\n[ "$1" = bootout ] && exit 3\nexit 0\n`);
+      fs.chmodSync(path.join(bin, "launchctl"), 0o755);
+      return { PATH: `${bin}${path.delimiter}${w.env.PATH}` };
+    };
+    const plist = (w, job = "notes") => path.join(w.home, "Library", "LaunchAgents", `com.secondbrain.${job}.plist`);
+    const log = (w) => (fs.existsSync(path.join(w.home, "launchctl.log")) ? fs.readFileSync(path.join(w.home, "launchctl.log"), "utf8") : "");
+
+    await test("on a Mac the job runs every 15 minutes through the runner, off takes it away and on puts it back", (w) => {
+      const env = stub(w);
+      w.run(hook("notes"), ["on"], {}, env);
+      assert(!fs.existsSync(plist(w)) && !log(w), "it registered a job from a copy of the kit that was never set up");
+      runner(w.kit);
+      w.run(hook("notes"), ["on"], {}, env);
+      const text = fs.readFileSync(plist(w), "utf8");
+      assert(spawnSync("plutil", ["-lint", plist(w)]).status === 0, "the job file is not a valid one");
+      const args = JSON.parse(spawnSync("plutil", ["-extract", "ProgramArguments", "json", "-o", "-", plist(w)], { encoding: "utf8" }).stdout);
+      assert(JSON.stringify(args) === JSON.stringify([process.execPath, path.join(w.kit, "run.mjs"), "notes"]), JSON.stringify(args));
+      assert(/<key>StartInterval<\/key><integer>900<\/integer>/.test(text) && !/StartCalendarInterval/.test(text), text);
+      assert(/bootstrap gui\/\d+ .*com\.secondbrain\.notes\.plist/.test(log(w)), log(w));
+      assert(w.settings().scheduled === true, "it did not remember that the job was put in place");
+      w.run(hook("notes"), ["off"], {}, env);
+      assert(!fs.existsSync(plist(w)) && /bootout gui\/\d+\/com\.secondbrain\.notes/.test(log(w)), "off left the job behind");
+      w.run(hook("notes"), ["on"], {}, env);
+      assert(fs.existsSync(plist(w)), "on did not put the job back");
+    });
+
+    await test("an update brings the job to a Mac set up before it existed: once, and only beside the kit's other jobs", (w) => {
+      const env = stub(w);
+      const repair = () => w.run(path.join(PLUGIN, "lib", "paths.mjs"), ["repair"], {}, env);
+      repair();
+      assert(!fs.existsSync(plist(w)), "a Mac with none of the kit's jobs was given one");
+      fs.rmSync(path.join(w.kit, "installed.json"));
+      fs.mkdirSync(path.dirname(plist(w)), { recursive: true });
+      fs.writeFileSync(plist(w, "heartbeat"), "<plist><dict><key>Label</key><string>com.secondbrain.heartbeat</string></dict></plist>");
+      repair();
+      assert(fs.existsSync(plist(w)) && fs.readFileSync(plist(w), "utf8").includes(path.join(w.kit, "run.mjs")), "the update did not bring the job");
+      fs.rmSync(plist(w));
+      fs.rmSync(path.join(w.kit, "installed.json"));
+      repair();
+      assert(!fs.existsSync(plist(w)), "a job somebody took away came back");
+    });
+
+    await test("an update leaves the job off for somebody who turned chat notes off", (w) => {
+      const env = stub(w);
+      w.set({ job: "off" });
+      fs.mkdirSync(path.dirname(plist(w)), { recursive: true });
+      fs.writeFileSync(plist(w, "heartbeat"), "<plist><dict><key>Label</key><string>com.secondbrain.heartbeat</string></dict></plist>");
+      w.run(path.join(PLUGIN, "lib", "paths.mjs"), ["repair"], {}, env);
+      assert(!fs.existsSync(plist(w)), "it switched chat notes back on");
+    });
+  }
+
+  // On Windows the job is a real one, so only on a cloud machine that is
+  // thrown away afterwards and never had the kit.
+  const realHome = os.homedir();
+  if (WIN && process.env.GITHUB_ACTIONS === "true" && !fs.existsSync(path.join(realHome, ".claude", "second-brain.json"))) {
+    await test("on Windows the job is a real scheduled task, it starts with no window, and it runs", async () => {
+      const kit = path.join(realHome, ".claude", "second-brain");
+      const vault = path.join(realHome, "second-brain");
+      fs.cpSync(path.join(PLUGIN, "vault-template"), vault, { recursive: true });
+      runner(kit);
+      const env = {};
+      for (const [k, v] of Object.entries(process.env)) if (!/^(CLAUDE|SECOND_BRAIN)/i.test(k)) env[k] = v;
+      const notes = (...a) => spawnSync(process.execPath, [hook("notes"), ...a], { encoding: "utf8", env });
+      const task = (...a) => spawnSync("schtasks", a, { encoding: "utf8" });
+      try {
+        assert(/Chat notes are on\. The job looks every 15 minutes/.test(notes("on").stdout), notes("on").stderr);
+        const xml = task("/Query", "/TN", "com.secondbrain.notes", "/XML").stdout;
+        assert(/wscript\.exe/i.test(xml) && /quiet\.vbs/.test(xml) && /run\.mjs/.test(xml) && /notes/.test(xml), xml);
+        assert(/PT15M/.test(xml), `not every 15 minutes: ${xml}`);
+        assert(task("/Run", "/TN", "com.secondbrain.notes").status === 0, "the task would not start");
+        const health = path.join(kit, "notes-health.json");
+        const ran = await until(() => fs.existsSync(health) && JSON.parse(fs.readFileSync(health, "utf8")).timer, 60_000);
+        assert(ran, "the task started but the job never ran");
+        notes("off");
+        assert(task("/Query", "/TN", "com.secondbrain.notes").status !== 0, "off left the task behind");
+      } finally {
+        task("/Delete", "/F", "/TN", "com.secondbrain.notes");
+      }
+    });
+  } else if (WIN) console.log("  [ SKIP ] the real scheduled task: on Windows it only runs on a cloud machine");
 });
 
 /* ---------- run ---------- */

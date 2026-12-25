@@ -1,5 +1,54 @@
 # Changes
 
+## 3.12.0 (2026-12-24)
+
+**A chat finishes and starts by itself.** You never have to type tldr, wrap up
+or pick up again. Update with "update my class skills", then quit Claude fully
+and open it again.
+
+Six things, all in chats you open in your second brain folder:
+
+- **The next chat knows.** The greeting says where your last chats stopped,
+  with the path to each full record. The morning check-in no longer asks for a
+  wrap up. Two greeting faults are fixed: captures were not counted when they
+  were written under a time heading, and the memory file's own explanation was
+  printed as things you were working on.
+- **A Done line.** Finished work ends with what was done, what is open, whose
+  move it is, and that nothing is still running.
+- **A note without closing the window.** A fourth job runs every 15 minutes
+  and writes down any chat that has been quiet for 20 minutes or has run for
+  3 hours.
+- **One place to look.** Every chat written down gets a short block in that
+  day's daily note, with a link to the full record.
+- **"Working on now" stays current.** Claude changes that list as work starts,
+  finishes or gets stuck, and the greeting says when it has gone stale.
+- **A short summary.** Each block leads with Decided, Done, Open and Whose
+  move.
+
+**This changes one promise.** Until now the memory features used none of your
+Claude plan. The short summary does: one small Claude call per note, at most
+30 a day. Measured on 12/24/2026 with Claude Code 2.1.358 and the Claude Haiku 5.5 model: two real notes took 1,556 and 1,485 tokens going in, and 166 and 1,330 coming out. A longer chat takes more, and the kit never sends more than about 18,000 characters of one chat. You are told once, in the chat. To turn it off, say "turn off the short
+summary", and the notes carry on as the plain record. Everything else still
+uses none of your plan.
+
+**It fails safe.** The summary needs Claude's command line tool, signed in. If
+that is missing (a desktop app only install), not signed in, out of plan or
+offline, you get the plain record, the note says which, and `/doctor` says
+why. The reason is said once in a greeting and not again.
+
+**A stranger's letter stays a stranger's.** The words of anything pasted in or
+sent in by somebody else are left out of the call, so they cannot be copied.
+The call has no tools, so a letter cannot make it do anything. An answer that
+carries seven words in a row from a sender is thrown away.
+
+Nothing here leaves your computer except the one call to Claude, and nothing
+is written outside your own vault. "Turn off chat notes" switches the timed
+job off as well.
+
+Not proven yet, and said so: the timed job and the summary have not run on a
+customer's Windows computer or on a desktop app only install. Both fall back
+to the plain record there.
+
 ## 3.11.1 (2026-12-24)
 
 **Grab, learn, study says two things before it starts.** Update with "update
