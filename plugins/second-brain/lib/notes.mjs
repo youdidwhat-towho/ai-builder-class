@@ -10,7 +10,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { today, ensureDaily, dailyLock } from "./vault.mjs";
+import { today, ensureDaily, dailyLock, takeTurn } from "./vault.mjs";
 import { kitHome } from "./platform.mjs";
 
 export const QUIET_MIN = 20; // a chat this quiet is written down
@@ -40,17 +40,37 @@ const json = (file) => {
 const switches = () => path.join(kitHome(), "notes.json");
 
 /** { job: "off"?, summary: "off"?, told: {...}, claude: path?, calls: { day, n } } */
-export const getNotes = () => json(switches());
+export function getNotes() {
+  try {
+    return JSON.parse(fs.readFileSync(switches(), "utf8")) || {};
+  } catch (err) {
+    // No file yet is the normal start. A file that cannot be read is not: then
+    // nobody knows whether the summary was turned off, so it counts as off.
+    return err.code === "ENOENT" ? {} : { broken: true };
+  }
+}
 
+/**
+ * Change the switches. One at a time: the timed job keeps its own counts in
+ * this file, and without turns it could put back a copy from before the
+ * person said "off".
+ */
 export function setNotes(change) {
   fs.mkdirSync(kitHome(), { recursive: true });
-  const next = { ...getNotes(), ...change };
-  swap(switches(), JSON.stringify(next, null, 2) + "\n");
-  return next;
+  const back = takeTurn(path.join(kitHome(), "settings.lock"), { wait: 4000, stale: 3000 });
+  try {
+    const next = { ...getNotes(), ...change };
+    delete next.broken;
+    swap(switches(), JSON.stringify(next, null, 2) + "\n");
+    return next;
+  } finally {
+    if (back) back();
+  }
 }
 
 export const jobOn = (s = getNotes()) => s.job !== "off";
-export const summaryOn = (s = getNotes()) => jobOn(s) && s.summary !== "off";
+/** The one part that uses the person's plan. Off whenever it is not known to be on. */
+export const summaryOn = (s = getNotes()) => jobOn(s) && s.summary !== "off" && !s.broken;
 
 /* ---------- is it running ---------- */
 
@@ -131,8 +151,9 @@ export function putBlock(vault, id, state, { topic, note, stopped, files = [], s
     const j = i < 0 ? -1 : body.indexOf(close, i);
     return { i, j, old: j > i ? body.slice(i, j + close.length) : null };
   };
-  // Only the time on the last line moved: nothing to say again.
-  const same = (a, b) => a.replace(/\d{1,2}:\d{2} [AP]M/g, "") === b.replace(/\d{1,2}:\d{2} [AP]M/g, "");
+  // Only the time on the block's own last line moved: nothing to say again. A time inside what was said is news.
+  const untimed = (t) => t.replace(/((?:Short summary by Claude|Plain record), )\d{1,2}:\d{2} [AP]M/g, "$1");
+  const same = (a, b) => untimed(a) === untimed(b);
   // In turn with the kit's other writers of this note. When the turn does not
   // come, nothing is written and nothing is remembered, so the next look does it.
   const wrote = dailyLock(() => {
@@ -204,7 +225,17 @@ export function rewrite(file, make, gap) {
     try {
       const held = all(fd);
       const next = make(theirs ?? held);
-      if (next === null) return false;
+      if (next === null) {
+        // Their text cannot take the change, and the file holds ours without
+        // theirs. Put theirs back exactly as it was. The caller starts again.
+        if (theirs !== null && theirs !== held) {
+          fs.closeSync(fd);
+          fd = null;
+          fs.writeFileSync(tmp, theirs, "utf8");
+          if (fs.readFileSync(file, "utf8") === held) fs.renameSync(tmp, file);
+        }
+        return false;
+      }
       if (next === held) return true;
       fs.writeFileSync(tmp, next, "utf8");
       const still = () => String(fs.statSync(file, { bigint: true }).ino) === String(fs.fstatSync(fd, { bigint: true }).ino) && all(fd) === held;

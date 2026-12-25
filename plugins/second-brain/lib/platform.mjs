@@ -77,11 +77,15 @@ export function scheduleDaily({ label, scriptPath, args = [], hour, minute }) {
 export function scheduleEvery({ label, scriptPath, args = [], minutes }) {
   try {
     if (!IS_WIN) {
+      const file = path.join(os.homedir(), "Library", "LaunchAgents", `${label}.plist`);
+      const had = fs.existsSync(file);
       try {
         return scheduleLaunchd({ label, scriptPath, args, every: minutes * 60 });
       } catch (err) {
-        // The Mac refused it. A job file with no job behind it is not left lying there.
-        fs.rmSync(path.join(os.homedir(), "Library", "LaunchAgents", `${label}.plist`), { force: true });
+        // The Mac refused it. A new job file with no job behind it is not left
+        // lying there. One that was there before stays: the Mac loads it again
+        // the next time the person logs in.
+        if (!had) fs.rmSync(file, { force: true });
         throw err;
       }
     }

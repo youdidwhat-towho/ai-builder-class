@@ -37,19 +37,26 @@ why. The reason is said once in a greeting and not again.
 
 **A stranger's letter stays a stranger's.** The words of anything pasted in or
 sent in by somebody else are left out of the call, so they cannot be copied.
-So are the words a connected app or a web page brought back, and any stretch
-where Claude quotes one of those. A message you send over several lines is
-left out as well, because the chat does not say which part you typed and
-which you pasted: only what you type on one line counts as yours. The call
-has no tools, so a letter cannot make it do anything. An answer that carries
-seven words in a row from a sender is thrown away. And a line under Decided
-has to share its words with something you typed yourself, or it is moved
-under Open as a thing to check. That last check looks at words, not at
-meaning, so read a summary as Claude's note, never as your signature.
+So is whatever a step brought back (a connected app, a web page, a file, a
+command), and any stretch of four words or more where Claude repeats one of
+those. That holds for the full record and the greeting too: Claude's lines
+there no longer repeat a letter, which is shown once, on a line of its own,
+as somebody else's. A message you send over several lines is left out of the
+call as well, because the chat does not say which part you typed and which
+you pasted: only what you type on one line counts as yours. The call has no
+tools, so a letter cannot make it do anything. An answer that carries seven
+words in a row from a sender is thrown away. And a line under Decided has to
+share two of its words with one line you typed yourself, or it is moved under
+Open as a thing to check. That last check looks at words, not at meaning, and
+three words in a row can still be repeated, so read a summary as Claude's
+note, never as your signature.
 
 **Nothing in a daily note is written over.** Everything the kit writes there
-takes turns, and a chat's block is brought up to date only after a last look
-that the note has not changed.
+takes turns, a chat's block is brought up to date only after a last look that
+the note has not changed, and a line added in that same instant is carried
+over. One thing is left, and said here: a program that swaps a whole new file
+into place in that very instant, between the last look and the step itself.
+No test has hit it. Plain Node has no way to rule it out.
 
 Nothing here leaves your computer except the one call to Claude, and nothing
 is written outside your own vault. "Turn off chat notes" switches the timed

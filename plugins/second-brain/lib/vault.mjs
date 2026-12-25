@@ -49,8 +49,12 @@ export function dailyFile(vault, date = today()) {
 export function ensureDaily(vault, date = today()) {
   const file = dailyFile(vault, date);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  if (!fs.existsSync(file)) {
-    fs.writeFileSync(file, `# ${date}\n\n`, "utf8");
+  try {
+    // Made in one step, or not at all. Two writers that both find no note for
+    // today must not both start one: the second would wipe what the first put in.
+    fs.writeFileSync(file, `# ${date}\n\n`, { encoding: "utf8", flag: "wx" });
+  } catch (err) {
+    if (err.code !== "EEXIST") throw err;
   }
   return file;
 }
@@ -70,29 +74,52 @@ export function ensureDaily(vault, date = today()) {
  * it gets undefined.
  */
 export function dailyLock(fn, { wait = 6000, anyway = false } = {}) {
-  const home = path.join(os.homedir(), ".claude", "second-brain");
-  const dir = path.join(home, "daily.lock");
-  const end = Date.now() + wait;
-  let mine = false;
-  for (;;) {
-    try {
-      fs.mkdirSync(home, { recursive: true });
-      fs.mkdirSync(dir);
-      mine = true;
-      break;
-    } catch {
-      // Held for a few thousandths of a second at a time. One this old was left by something that died.
-      const at = fs.statSync(dir, { throwIfNoEntry: false })?.mtimeMs;
-      if (at && Date.now() - at > 5000) fs.rmSync(dir, { recursive: true, force: true });
-      else if (Date.now() >= end) break;
-      else Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 8);
-    }
-  }
-  if (!mine && !anyway) return undefined;
+  // Held for a few thousandths of a second at a time. One older than five seconds was left by something that died.
+  const back = takeTurn(path.join(os.homedir(), ".claude", "second-brain", "daily.lock"), { wait, stale: 5000 });
+  if (!back && !anyway) return undefined;
   try {
     return fn();
   } finally {
-    if (mine) fs.rmSync(dir, { recursive: true, force: true });
+    if (back) back();
+  }
+}
+
+/**
+ * How the kit takes turns: a folder that only one process can make.
+ *
+ * Returns a function that gives the turn back, or null when the turn did not
+ * come within `wait`. A turn nobody gave back within `stale` belonged to
+ * something that died, and the next one in line takes it.
+ *
+ * The folder holds one file named after its holder. Whoever was so slow that
+ * its turn was taken finds its own name gone, and leaves the folder alone
+ * instead of taking away the turn of whoever has it now.
+ */
+export function takeTurn(dir, { wait = 0, stale = 5000 } = {}) {
+  const me = `${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  const end = Date.now() + wait;
+  for (;;) {
+    try {
+      fs.mkdirSync(path.dirname(dir), { recursive: true });
+      fs.mkdirSync(dir);
+      try {
+        fs.writeFileSync(path.join(dir, me), "");
+      } catch {
+        // the turn is ours all the same
+      }
+      return () => {
+        try {
+          if (fs.existsSync(path.join(dir, me))) fs.rmSync(dir, { recursive: true, force: true });
+        } catch {
+          // it goes stale by itself
+        }
+      };
+    } catch {
+      const at = fs.statSync(dir, { throwIfNoEntry: false })?.mtimeMs;
+      if (at && Date.now() - at > stale) fs.rmSync(dir, { recursive: true, force: true });
+      else if (Date.now() >= end) return null;
+      else Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 8);
+    }
   }
 }
 

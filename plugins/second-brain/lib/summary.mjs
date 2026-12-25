@@ -55,36 +55,59 @@ export function findClaude(env = process.env, remembered = getNotes().claude) {
 
 const words = (s) => squash(s).toLowerCase().replace(/[^\p{L}\p{N} ]+/gu, " ").split(/\s+/).filter(Boolean);
 
-const RUN = 7; // this many words in a row from somebody else is a copy
-
-/** Every run of seven words in these texts, for looking one up. */
-function runsOf(texts) {
-  const set = new Set();
-  for (const t of texts) {
-    const w = words(t);
-    for (let i = 0; i + RUN <= w.length; i++) set.add(w.slice(i, i + RUN).join(" "));
-  }
-  return set;
-}
+const RUN = 7; // an answer with this many words in a row from somebody else is thrown away
+const QUOTE = 4; // and this many in a row are taken out of a line of Claude's before anybody reads it
 
 /**
- * Claude's own line, with anything it repeats from somebody else taken out:
- * every stretch of seven or more words in a row that is also in the outside
- * text. Claude quoting a letter back is still the letter.
+ * Everything in a chat that the owner did not type on a line of their own:
+ * letters and messages from outside, messages whose author the chat cannot
+ * tell, and whatever a step brought back. The whole chat, so a letter from
+ * before the last write-up still counts.
  */
-export function withoutQuotes(text, runs) {
-  if (!runs.size) return text;
+export function outsideIn(events) {
+  const texts = [];
+  let room = 1_500_000;
+  for (const e of events) {
+    const t = e.who === "PASTED" || e.who === "CHANNEL" || e.who === "SENT" ? e.text : e.who === "DID" ? e.brought : "";
+    if (!t || room <= 0) continue;
+    texts.push(t.slice(0, room));
+    room -= t.length;
+  }
+  const runs = new Set();
+  const joined = [];
+  for (const t of texts) {
+    const w = words(t);
+    joined.push(` ${w.join(" ")} `);
+    for (let i = 0; i + QUOTE <= w.length; i++) runs.add(w.slice(i, i + QUOTE).join(" "));
+  }
+  return { texts, runs, joined };
+}
+
+const LEFT_OUT = "(words from outside, left out)";
+
+/**
+ * Claude's own line, with what it repeats from somebody else taken out: every
+ * stretch of four or more words in a row that is also in the outside text, and
+ * anything in quotation marks that is. Claude quoting a letter back is still
+ * the letter. Three words in a row can still pass: that is the limit of it.
+ */
+export function withoutQuotes(text, seen) {
+  if (!seen || !seen.runs.size) return text;
+  text = text.replace(/["\u201c]([^"\u201c\u201d\n]{3,600})["\u201d]/g, (whole, inner) => {
+    const w = words(inner);
+    return w.length >= 2 && seen.joined.some((o) => o.includes(` ${w.join(" ")} `)) ? LEFT_OUT : whole;
+  });
   const at = [...text.matchAll(/[\p{L}\p{N}]+/gu)].map((m) => ({ w: m[0].toLowerCase(), i: m.index, j: m.index + m[0].length }));
   const out = new Array(at.length).fill(false);
-  for (let i = 0; i + RUN <= at.length; i++)
-    if (runs.has(at.slice(i, i + RUN).map((t) => t.w).join(" "))) for (let k = i; k < i + RUN; k++) out[k] = true;
+  for (let i = 0; i + QUOTE <= at.length; i++)
+    if (seen.runs.has(at.slice(i, i + QUOTE).map((t) => t.w).join(" "))) for (let k = i; k < i + QUOTE; k++) out[k] = true;
   let made = "";
   let from = 0;
   for (let i = 0; i < at.length; i++) {
     if (!out[i]) continue;
     let k = i;
     while (k + 1 < at.length && out[k + 1]) k++;
-    made += `${text.slice(from, at[i].i)}(words from outside, left out)`;
+    made += `${text.slice(from, at[i].i)}${LEFT_OUT}`;
     from = at[k].j;
     i = k;
   }
@@ -100,28 +123,24 @@ export function withoutQuotes(text, runs) {
  *   - a letter, a message or a page from somebody else
  *   - a message of several lines, because the chat does not say which part of
  *     it the owner typed and which was pasted
- *   - what a connected app or a web page brought back
+ *   - what a step brought back: a connected app, a web page, a file, a command
  *   - any stretch of Claude's own lines that repeats one of those
  *
- * Returns the text, those outside words so the answer can be checked against
- * them, and the owner's own lines so a decision can be checked against those.
+ * `events` is what the note is about. `whole` is the whole chat, which is
+ * where the outside words are looked for. Returns the text, those outside
+ * words so the answer can be checked against them, and the owner's own lines
+ * so a decision can be checked against those.
  */
-export function summaryInput(events, owner, files = []) {
+export function summaryInput(events, owner, files = [], whole = events) {
   const quote = (text, n) => cut(hideKeys(squash(text)).replace(/\*/g, ""), n);
-  const outside = [];
-  const own = [];
-  for (const e of events) {
-    if (e.who === "PASTED" || e.who === "CHANNEL" || e.who === "SENT") outside.push(e.text);
-    else if (e.who === "DID" && e.brought) outside.push(e.brought);
-    else if (e.who === "OWNER") own.push(e.text);
-  }
-  const runs = runsOf(outside);
+  const seen = outsideIn(whole);
+  const own = events.filter((e) => e.who === "OWNER").map((e) => e.text);
   const count = (e) => `about ${words(e.text).length} words, left out here.`;
   const lines = [];
   for (const e of events) {
     if (e.who === "OWNER") lines.push(`${owner}: ${quote(e.text, 1200)}`);
     else if (e.who === "SENT") lines.push(`Typed or pasted (sent by ${owner} over several lines, and the chat does not say which part ${owner} typed): ${count(e)}`);
-    else if (e.who === "CLAUDE" && !e.notReal) lines.push(`Claude: ${quote(withoutQuotes(e.text, runs), 900)}`);
+    else if (e.who === "CLAUDE" && !e.notReal) lines.push(`Claude: ${quote(withoutQuotes(e.text, seen), 900)}`);
     else if (e.who === "PASTED" || e.who === "CHANNEL") lines.push(`From outside (${e.who === "PASTED" ? "pasted into the chat" : "sent into the chat by somebody else"}, not ${owner}'s words): ${count(e)}`);
     else if (e.who === "DID" && e.finished && e.wrote?.length) lines.push(`Claude wrote a file: ${e.wrote.map((f) => path.basename(f)).join(", ")}`);
     else if (e.who === "DID" && e.finished && OUTSIDE_TOOL.test(e.tool)) lines.push("From outside: Claude looked something up. Its words are left out here.");
@@ -130,7 +149,7 @@ export function summaryInput(events, owner, files = []) {
   let text = lines.join("\n");
   if (text.length > 18_000) text = `${text.slice(0, 3_000)}\n(the middle of the chat is left out to keep this short)\n${text.slice(-14_500)}`;
   if (files.length) text += `\n\nFiles this chat changed in the notes: ${files.slice(0, 20).join(", ")}`;
-  return { text, outside, own };
+  return { text, outside: seen.texts, own };
 }
 
 export function promptFor(owner, chat) {
@@ -174,7 +193,8 @@ function reason(text, code) {
   if (/not logged in|\/login|log ?in |sign ?in|authenticat|oauth|api key|unauthori[sz]ed|\b401\b/i.test(t)) return "Claude is not signed in at the command line on this computer";
   if (/limit|quota|\b429\b|overloaded|out of (extra )?usage|credit/i.test(t)) return "your Claude plan's limit was reached";
   if (/ENOTFOUND|ECONN|ETIMEDOUT|network|offline|fetch failed|getaddrinfo|socket/i.test(t)) return "there was no connection to Claude";
-  return `Claude's command line tool stopped with an error${t ? ` (${cut(hideKeys(t), 90)})` : code != null ? ` (exit ${code})` : ""}`;
+  // Never the tool's own words: an error can repeat what it was sent, and this sentence goes into the notes.
+  return `Claude's command line tool stopped with an error${code != null ? ` (exit ${code})` : ""}`;
 }
 
 /**
@@ -249,8 +269,8 @@ const carrying = (text, skip) => [...new Set(words(text).filter((w) => (w.length
  *   - It must have the headings.
  *   - It must not carry seven words in a row from anything somebody else
  *     wrote, or from a message whose author the chat could not tell.
- *   - A line under Decided must share its words with a line the owner typed.
- *     One that does not is moved under Open as a thing to check. `own` is the
+ *   - A line under Decided must share two of its words with one single line
+ *     the owner typed. One that does not is moved under Open as a thing to check. `own` is the
  *     owner's own lines, `owner` their name. This looks at words, not at
  *     meaning: it catches a decision the owner never mentioned, and it cannot
  *     catch one that uses the owner's words to say the opposite.
@@ -277,13 +297,16 @@ export function checkSummary(answer, outside = [], { own = null, owner = "" } = 
 
   if (own && parts.get("Decided")?.length) {
     const skip = new Set(words(owner));
-    const typed = new Set(own.flatMap((t) => carrying(t, skip)));
+    // One line of the owner's has to carry it. Words gathered from different
+    // lines do not make a decision: "I approved the paint" and "what is the
+    // deposit?" never said the deposit was approved.
+    const typed = own.map((t) => new Set(carrying(t, skip)));
     const stay = [];
     const check = [];
     for (const b of parts.get("Decided")) {
       const keys = carrying(b, skip);
-      const shared = keys.filter((k) => typed.has(k)).length;
-      (shared >= Math.min(2, keys.length) ? stay : check).push(b);
+      const shared = Math.max(0, ...typed.map((line) => keys.filter((k) => line.has(k)).length));
+      (keys.length && shared >= Math.min(2, keys.length) ? stay : check).push(b);
     }
     if (check.length) {
       const who = owner && owner !== "You" ? `${owner}'s` : "your";

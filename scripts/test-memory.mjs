@@ -493,7 +493,8 @@ group("saving", async () => {
     await test("a save that git refuses says so once, and leaves the staging area as it was", (w) => {
       w.repo();
       const objects = path.join(w.vault, ".git", "objects");
-      const all = [objects, ...fs.readdirSync(objects).map((n) => path.join(objects, n))];
+      // Folders only. After a commit git tidies up in a process of its own, and the marker file it keeps there comes and goes.
+      const all = [objects, ...fs.readdirSync(objects).map((n) => path.join(objects, n)).filter((d) => fs.statSync(d, { throwIfNoEntry: false })?.isDirectory())];
       for (const d of all) fs.chmodSync(d, 0o555);
       const c = chatIn(w);
       c.says("start the kitchen page");
@@ -1010,8 +1011,9 @@ group("words", async () => {
     c.shorten();
     const t = w.note();
     const lines = check(t);
-    assert(lines.length === 4, `expected four labelled mentions, got:\n${lines.join("\n")}`);
-    assert(lines.filter((l) => l.includes("**From outside**")).length === 3 && lines.filter((l) => l.includes("**Claude:**")).length === 1, lines.join("\n"));
+    // Three mentions, each on a line of its own that says it is somebody else's. Claude's line no longer repeats it.
+    assert(lines.length === 3 && lines.every((l) => l.includes("**From outside**")), `expected three mentions, each labelled as from outside, got:\n${lines.join("\n")}`);
+    assert(/\*\*Claude:\*\* The client's email claims that \(words from outside, left out\)\. I have not seen you say that/.test(t), `Claude's own line still repeats the letter:\n${t}`);
     assert(/\*\*Sam:\*\* look at this$/m.test(t) && /\*\*Sam:\*\* what do they want\?/.test(t) && /\*\*Sam:\*\* I have approved nothing/.test(t), t);
     assert(/\*\*From outside:\*\* Claude looked something up \(mail, read message\)\. Its words are left out here/.test(t), t);
     assert(!/send it today/.test(t), "the tool's own words were carried along");

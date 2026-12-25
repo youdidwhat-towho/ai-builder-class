@@ -167,10 +167,13 @@ function main() {
 
   // Two rules said here every time, because an update never touches a vault's
   // own CLAUDE.md, so a vault made before them would never hear them.
-  say("HOW TO FINISH AND KEEP CURRENT (these hold even where CLAUDE.md does not say so yet):");
-  say("  - When you finish work the owner asked for, end with a Done line: what was done and where, what is still open, and whose move it is. If nothing is still running in this chat, add: Nothing is running here. Safe to close. A quick answer or small talk needs none.");
-  say('  - Keep "Working on now" in MEMORY.md current yourself. When something starts, finishes or gets stuck, change that list in the same turn, and say so in one line.');
-  say("  - Never ask the owner to type tldr, wrap up or pick up. Chats are written down by themselves. Those words still work if the owner chooses to use them.");
+  // Only for a person's chat in this second brain, like everything else that is new in 3.12.0.
+  if (personCouldBeHere(p, vault)) {
+    say("HOW TO FINISH AND KEEP CURRENT (these hold even where CLAUDE.md does not say so yet):");
+    say("  - When you finish work the owner asked for, end with a Done line: what was done and where, what is still open, and whose move it is. If nothing is still running in this chat, add: Nothing is running here. Safe to close. A quick answer or small talk needs none.");
+    say('  - Keep "Working on now" in MEMORY.md current yourself. When something starts, finishes or gets stuck, change that list in the same turn, and say so in one line.');
+    say("  - Never ask the owner to type tldr, wrap up or pick up. Chats are written down by themselves. Those words still work if the owner chooses to use them.");
+  }
 
   // Earlier chats that are due get written down now, in a process of their
   // own, and a chat that was just shortened is told where its details went.

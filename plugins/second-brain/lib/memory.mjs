@@ -24,12 +24,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { today, now, read, ledger } from "./vault.mjs";
+import { today, now, read, ledger, takeTurn } from "./vault.mjs";
 import { kitHome } from "./platform.mjs";
 import { saveFiles, hideKeys } from "./git.mjs";
 import { personCouldBeHere, personOpenedIt, readChat, leftover, touchedSince, fullness, squash, cut } from "./chat.mjs";
-import { QUIET_MIN, LONG_HOURS, getNotes, setNotes, jobOn, summaryOn, stampHealth, putBlock } from "./notes.mjs";
-import { findClaude, summaryInput, promptFor, askClaude, checkSummary } from "./summary.mjs";
+import { QUIET_MIN, LONG_HOURS, getNotes, setNotes, jobOn, summaryOn, stampHealth, putBlock, rewrite } from "./notes.mjs";
+import { findClaude, summaryInput, promptFor, askClaude, checkSummary, outsideIn, withoutQuotes } from "./summary.mjs";
 
 const DAY = 86_400_000;
 
@@ -80,27 +80,12 @@ function putState(id, state, before = null) {
  * in 15 minutes.
  */
 function held(id, waitMs, fn, must = false) {
-  const dir = path.join(chatsDir(), `${id}.lock`);
-  fs.mkdirSync(chatsDir(), { recursive: true });
-  const end = Date.now() + waitMs;
-  let mine = false;
-  for (;;) {
-    try {
-      fs.mkdirSync(dir);
-      mine = true;
-      break;
-    } catch {
-      const at = fs.statSync(dir, { throwIfNoEntry: false })?.mtimeMs;
-      if (at && Date.now() - at > 120_000) fs.rmSync(dir, { recursive: true, force: true });
-      else if (Date.now() >= end) break;
-      else Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
-    }
-  }
-  if (!mine && must) return undefined;
+  const back = takeTurn(path.join(chatsDir(), `${id}.lock`), { wait: waitMs, stale: 120_000 });
+  if (!back && must) return undefined;
   try {
     return fn();
   } finally {
-    if (mine) fs.rmSync(dir, { recursive: true, force: true });
+    if (back) back();
   }
 }
 
@@ -169,10 +154,13 @@ const WHY = {
  * One line per thing said, and the speaker's name on every one of them.
  *
  * Each quote is flattened to a single line with its stars taken out, so a
- * letter cannot forge a line that starts with the owner's name.
+ * letter cannot forge a line that starts with the owner's name. Where Claude
+ * repeats a letter, a page or what a step brought back, those words are taken
+ * out of Claude's line: they are shown once, on their own line, as somebody
+ * else's.
  */
-function transcript(events, owner) {
-  const quote = (e, n) => cut(hideKeys(squash(e.text)).replace(/\*/g, ""), n);
+function transcript(events, owner, seen) {
+  const quote = (e, n) => cut(hideKeys(squash(e.who === "CLAUDE" ? withoutQuotes(e.text, seen) : e.text)).replace(/\*/g, ""), n);
   const lines = [];
   for (const e of events) {
     const at = e.at ? `${clock(e.at)} ` : "";
@@ -214,8 +202,10 @@ function gather(vault, file, state, long, closing) {
   const rest = leftover(chat, vault, long);
   if (!rest) return null;
   const topic = state.topic || topicOf(chat, rest);
+  const seen = outsideIn(chat.events);
   const lastWord = closing || [...rest.rest].reverse().find((e) => e.who === "CLAUDE" && !e.notReal)?.text;
-  const stopped = lastWord ? cut(hideKeys(squash(lastWord)).replace(/\*/g, ""), 2500) : "";
+  // This line goes into the daily note and into the next chat's greeting.
+  const stopped = lastWord ? cut(hideKeys(squash(withoutQuotes(lastWord, seen))).replace(/\*/g, ""), 2500) : "";
   const body = [
     "## Where it stopped",
     "",
@@ -223,7 +213,7 @@ function gather(vault, file, state, long, closing) {
     ...rest.cutOff.map((e) => `- Cut off part way, with no result on record: ${e.tool}${e.wrote.length ? ` on ${e.wrote.map((f) => path.basename(f)).join(", ")}` : ""}.`),
   ];
   if (rest.files.length) body.push("", "## Files this chat changed", "", ...rest.files.slice(0, 40).map((f) => `- ${f}`));
-  body.push("", "## What was said", "", ...transcript(rest.rest, owner));
+  body.push("", "## What was said", "", ...transcript(rest.rest, owner, seen));
   // The mark of what the chat holds, whatever the reason it was written down.
   return { owner, chat, rest, topic, stopped, body, content: mark(body.join("\n")) };
 }
@@ -237,7 +227,7 @@ export function writeDown(vault, file, id, state, why, closing) {
   const g = gather(vault, file, state, isLong(why), closing);
   if (!g) return null;
   const { owner, topic } = g;
-  const rel = noteFor(vault, state, topic, g.chat.lastSave);
+  let rel = noteFor(vault, state, topic, g.chat.lastSave);
   const theirs = owner === "You" ? "yours" : `${owner}'s`;
   const their = owner === "You" ? "your" : `${owner}'s`;
   // A summary is shown only while it is about exactly what the note holds.
@@ -261,13 +251,20 @@ export function writeDown(vault, file, id, state, why, closing) {
   if (sum) out.push("## Short summary", "", sum.text, "", `Written by Claude from the record below, at ${clock(sum.at)}. Nobody has checked it. Nothing in it is ${their} decision unless a line with ${their} name below says so.`, "");
   out.push(...g.body, "", "The next chat you open is told where this one stopped.", "");
   const text = out.join("\n");
-  const full = path.join(vault, rel);
-  const isNew = rel !== state.note;
-  if (fs.readFileSync(full, "utf8") !== text) {
-    const tmp = `${full}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, text, "utf8");
-    fs.renameSync(tmp, full);
-    if (isNew) ledger(vault, `saved what a chat left behind ${rel}`);
+  let isNew;
+  for (let n = 0; ; n++) {
+    const full = path.join(vault, rel);
+    isNew = rel !== state.note;
+    const was = fs.readFileSync(full, "utf8");
+    if (was === text) break;
+    // Only over what was just read. If somebody changed the note in that
+    // instant it is theirs now: it stays, and a new one is written beside it.
+    if (rewrite(full, (now) => (now === was ? text : null))) {
+      if (isNew) ledger(vault, `saved what a chat left behind ${rel}`);
+      break;
+    }
+    if (n) throw new Error("the chat's note kept changing while it was being written");
+    rel = noteFor(vault, { ...state, note: "" }, topic, g.chat.lastSave);
   }
   Object.assign(state, { note: rel, noteMark: mark(text), noteSince: g.chat.lastSave, topic, plainMark: g.content, noteWhy: why, notedAt: Date.now() });
   let daily = null;
@@ -488,14 +485,8 @@ function rememberClaude() {
  */
 export async function sweep(vault, me = "", { limit = 3, timer = false, ask = askClaude } = {}) {
   fs.mkdirSync(chatsDir(), { recursive: true });
-  const run = path.join(kitHome(), "notes.lock");
-  try {
-    fs.mkdirSync(run);
-  } catch {
-    if (Date.now() - (fs.statSync(run, { throwIfNoEntry: false })?.mtimeMs ?? 0) < 10 * 60_000) return null; // another one is on it
-    fs.rmSync(run, { recursive: true, force: true });
-    fs.mkdirSync(run);
-  }
+  const done = takeTurn(path.join(kitHome(), "notes.lock"), { stale: 10 * 60_000 });
+  if (!done) return null; // another one is on it
   try {
     const n = getNotes();
     const now = Date.now();
@@ -529,7 +520,7 @@ export async function sweep(vault, me = "", { limit = 3, timer = false, ask = as
         if (!summaryOn(n) || !t.note || !t.plainMark || t.sum?.for === t.plainMark || t.sumTried === t.plainMark) return;
         if (!(t.closed || quiet || t.noteWhy === "long") || now - (t.notedAt || 0) > 2 * DAY) return;
         const g = gather(vault, t.file, t, isLong(t.noteWhy));
-        if (g && g.content === t.plainMark) due.push({ id, for: g.content, owner: g.owner, ...summaryInput(g.rest.rest, g.owner, g.rest.files) });
+        if (g && g.content === t.plainMark) due.push({ id, for: g.content, owner: g.owner, ...summaryInput(g.rest.rest, g.owner, g.rest.files, g.chat.events) });
        } catch {
         // one chat that cannot be read does not stop the look at the others
        }
@@ -549,36 +540,52 @@ export async function sweep(vault, me = "", { limit = 3, timer = false, ask = as
       // that, this chat is not asked about, and paid for, a second time.
       const go = held(d.id, 3000, () => {
         const before = getState(d.id);
-        if (before.plainMark !== d.for) return false; // the chat moved on
+        if (before.plainMark !== d.for || before.sumTried === d.for) return false; // the chat moved on, or another look already asked
         const s = { ...before, sumTried: d.for };
         delete s.sumWhy;
         putState(d.id, s, before);
         return true;
       }, true);
       if (!go) continue;
-      const used = cur.calls?.day === today() ? cur.calls.n : 0;
+      // And once more, as the last thing before the call itself.
+      const last = getNotes();
+      if (!summaryOn(last)) {
+        held(d.id, 3000, () => {
+          const before = getState(d.id);
+          const s = { ...before };
+          if (s.sumTried === d.for) delete s.sumTried; // nobody was asked, so it is not a try
+          putState(d.id, s, before);
+        }, true);
+        summary = { state: "off" };
+        break;
+      }
+      const used = last.calls?.day === today() ? last.calls.n : 0;
       if (command) setNotes({ calls: { day: today(), n: used + 1 } });
       const a = await ask(command, promptFor(d.owner, d.text), { model: n.model || "haiku" });
       const r = a.ok ? checkSummary(a.text, d.outside, { own: d.own, owner: d.owner }) : a;
-      held(d.id, 3000, () => {
-        const before = getState(d.id);
-        if (before.plainMark !== d.for) return; // the chat moved on while Claude was answering
-        const s = structuredClone(before);
-        if (r.ok) s.sum = { for: d.for, text: r.text, at: Date.now() };
-        else if (!r.nothing) s.sumWhy = r.why;
-        try {
-          const w = writeDown(vault, s.file, d.id, s, s.noteWhy);
-          if (w) save(vault, s, [w.note, ...(w.daily ? [w.daily] : [])], "saved a chat's short summary");
-        } finally {
-          putState(d.id, s, before);
-        }
-      }, true);
+      try {
+        held(d.id, 3000, () => {
+          const before = getState(d.id);
+          if (before.plainMark !== d.for) return; // the chat moved on while Claude was answering
+          const s = structuredClone(before);
+          if (r.ok) s.sum = { for: d.for, text: r.text, at: Date.now() };
+          else if (!r.nothing) s.sumWhy = r.why;
+          try {
+            const w = writeDown(vault, s.file, d.id, s, s.noteWhy);
+            if (w) save(vault, s, [w.note, ...(w.daily ? [w.daily] : [])], "saved a chat's short summary");
+          } finally {
+            putState(d.id, s, before);
+          }
+        }, true);
+      } catch {
+        // this chat's record went away while Claude was answering. The others still get theirs.
+      }
       summary = r.ok || r.nothing ? { state: "ok", model: a.model, usage: a.usage } : { state: "failed", why: r.why };
       if (!a.ok) break; // the same answer is waiting for every other chat
     }
     stampHealth({ wrote, ...(timer ? { timer: new Date().toISOString() } : {}), ...(summary ? { summary: { ...summary, at: new Date().toISOString() } } : {}) });
     return { wrote, asked: due.length, summary };
   } finally {
-    fs.rmSync(run, { recursive: true, force: true });
+    done();
   }
 }

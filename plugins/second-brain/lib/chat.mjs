@@ -142,7 +142,9 @@ function owner(text, name) {
     }
     const at = Math.min(...letter.map((re) => part.search(re)).filter((i) => i >= 0), part.length);
     const mine = part.slice(0, at).trim();
-    if (mine) out.push({ who: mine.includes("\n") ? "SENT" : "OWNER", text: mine });
+    // Several lines with a letter among them: the lines above the letter may be
+    // the owner's, or the top of what was pasted. The chat does not say.
+    if (mine) out.push({ who: part.trim().includes("\n") ? "SENT" : "OWNER", text: mine });
     if (part.slice(at).trim()) out.push({ who: "PASTED", text: part.slice(at).trim() });
   }
   return out;
@@ -273,10 +275,12 @@ export function readChat(file, name = "") {
         if (!call) continue;
         call.finished = !s.error;
         call.failed = s.error;
-        // What a look outside brought back is kept for one thing only: to take
-        // its words out of anything that goes to the short summary, and to
-        // check the summary against them. No note ever carries it.
-        if (OUTSIDE_TOOL.test(call.tool)) call.brought = resultText(s.brought).slice(0, 60_000);
+        // What a step brought back is kept for one thing only: to take its
+        // words out of Claude's lines wherever Claude repeats them, and to
+        // check the short summary against them. No note ever carries it. Every
+        // step counts, not only a look outside: a letter can be read from a
+        // file or fetched by a command just as well.
+        call.brought = resultText(s.brought).slice(0, 200_000);
         if (call.save && !s.error) {
           chat.lastSave = Math.max(chat.lastSave, chat.events.indexOf(call));
           chat.saves++;
