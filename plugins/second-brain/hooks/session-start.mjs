@@ -24,6 +24,7 @@ import {
 import { opened } from "./memory.mjs";
 import { repairIfNew, RUNNER } from "../lib/paths.mjs";
 import { lastStops, notesLines } from "../lib/notes.mjs";
+import { personCouldBeHere } from "../lib/chat.mjs";
 
 function main() {
   // The kit's own short summary call is not a chat. It gets no greeting.
@@ -84,7 +85,9 @@ function main() {
   // with nobody typing anything: the notes the second brain wrote by itself,
   // and any the person asked for.
   const p = payload();
-  const stops = quietly(() => lastStops(vault, p.session_id)) || [];
+  // Only for a person, in this second brain. A chat in another project, a
+  // script or a helper is never shown what was said here.
+  const stops = quietly(() => (personCouldBeHere(p, vault) ? lastStops(vault, p.session_id) : [])) || [];
   if (stops.length) {
     say("WHERE YOUR LAST CHATS STOPPED:");
     for (const s of stops) {

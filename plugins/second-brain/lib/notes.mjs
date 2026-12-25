@@ -175,7 +175,7 @@ export function lastStops(vault, skipSession = "", max = 3) {
   const out = [];
   for (const { n, at } of newest) {
     if (out.length >= max) break;
-    const text = fs.readFileSync(path.join(dir, n), "utf8").slice(0, 12_000);
+    const text = fs.readFileSync(path.join(dir, n), "utf8").slice(0, 12_000).replace(/\r\n/g, "\n"); // a note saved on Windows
     const front = (text.match(/^---\n([\s\S]*?)\n---/) || [])[1] || "";
     if (!/^tags:.*\bsession\b/m.test(front)) continue;
     const field = (k) => (front.match(new RegExp(`^${k}:[ \\t]*(.+)$`, "m")) || [])[1]?.trim() || "";

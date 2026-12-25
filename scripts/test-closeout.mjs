@@ -117,7 +117,13 @@ function makeWorld() {
     return r.stdout.trim();
   };
   /** The timed job, the way the scheduler starts it. */
-  w.job = (extra) => w.run(hook("notes"), [], {}, extra);
+  w.job = (extra) => {
+    // A chat that opened a moment ago may still be looking at the others in a
+    // process of its own. Let it finish, so this run is the one that counts.
+    const busy = path.join(kit, "notes.lock");
+    for (let i = 0; i < 200 && fs.existsSync(busy) && Date.now() - fs.statSync(busy).mtimeMs < 9 * MIN; i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    return w.run(hook("notes"), [], {}, extra);
+  };
   w.name = (name) => w.put("MEMORY.md", `# MEMORY\n\n- name: ${name}\n- work: a kitchen shop\n\n## Working on now\n- the Alder Street quote\n`);
   w.end = () => {
     for (let i = 0; i < 20; i++) {
@@ -226,11 +232,15 @@ group("greeting", async () => {
     assert(/alder street/i.test(g) && /corner unit size/.test(g) && /tile supplier/.test(g), g);
     assert(g.includes(`full record: daily/${w.notes()[0]}`), g);
     assert(/not checked, and not the owner's words/.test(g), "it passed Claude's last message off as checked");
+    const other = chatIn(w);
+    const elsewhere = w.run(hook("session-start"), [], other.payload("SessionStart", { source: "startup", cwd: w.home }), { CLAUDE_PROJECT_DIR: w.home });
+    const script = w.run(hook("session-start"), [], other.payload("SessionStart", { source: "startup" }), { CLAUDE_CODE_ENTRYPOINT: "sdk-cli" });
+    assert(!/WHERE YOUR LAST CHATS STOPPED|corner unit/.test(elsewhere + script), "a chat in another folder, or a script, was shown what was said here");
   });
 
   await test("it shows a note the person asked for too, and never this chat's own", async (w) => {
     w.repo();
-    w.put(`daily/${day()}-henderson-scope-call.md`, `---\ntags: [session]\ndate: ${day()}\ntopic: henderson scope call\n---\n\n# Henderson scope\n\n## Open\n\n- [ ] send the roof number\n\n## Handoff\n\n**Start here next time:**\n1. Call the roofer\n`);
+    w.put(`daily/${day()}-henderson-scope-call.md`, `---\ntags: [session]\ndate: ${day()}\ntopic: henderson scope call\n---\n\n# Henderson scope\n\n## Open\n\n- [ ] send the roof number\n\n## Handoff\n\n**Start here next time:**\n1. Call the roofer\n`.replace(/\n/g, "\r\n"));
     const c = kitchen(w);
     c.turn();
     w.run(hook("memory"), ["shorten"], c.payload("PreCompact", { trigger: "auto" }));
@@ -249,7 +259,7 @@ group("greeting", async () => {
   });
 
   await test("the file's own explanation is never printed as the person's work", (w) => {
-    const template = fs.readFileSync(path.join(PLUGIN, "vault-template", "MEMORY.md"), "utf8");
+    const template = fs.readFileSync(path.join(PLUGIN, "vault-template", "MEMORY.md"), "utf8").replace(/\r\n/g, "\n"); // a Windows checkout
     // What 3.11.1's interview wrote into 3.11.1's file: the lines right under the title, above the prose.
     const old = "# MEMORY: open decisions\n\n- name: Sam\n- work: a kitchen shop\n\n## Working on now\n- the Alder Street quote\n\nThings waiting on you. Not tasks, not notes, not a log. Decisions that are\nparked because only you can make them.\n\n## Waiting on me\n\n- \n";
     w.put("MEMORY.md", old);
